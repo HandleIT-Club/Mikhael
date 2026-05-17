@@ -42,17 +42,17 @@ class Device < ApplicationRecord
     update!(token: SecureRandom.hex(32))
   end
 
+  def actions=(value)
+    super(value.is_a?(Array) ? value : value.to_s.split(",").map(&:strip).reject(&:empty?))
+  end
+
   private
 
   def generate_token
     self.token ||= SecureRandom.hex(32)
   end
 
-  # Acepta tanto un Array como un string CSV (cuando viene del form HTML que
-  # no sabe mandar arrays sin parámetros especiales). Esto centraliza el cast
-  # y evita que el form layer se preocupe del formato persistido.
   def normalize_actions
-    return if actions.is_a?(Array)
-    self.actions = actions.to_s.split(",").map(&:strip).reject(&:empty?)
+    self.actions = Array(actions).map(&:to_s).map(&:strip).reject(&:empty?)
   end
 end
