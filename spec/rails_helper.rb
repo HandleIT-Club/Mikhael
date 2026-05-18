@@ -19,6 +19,7 @@ RSpec.configure do |config|
 
   config.include FactoryBot::Syntax::Methods
   config.include ActiveSupport::Testing::TimeHelpers
+  config.include ActiveJob::TestHelper
 
   # Limpiamos el store de rate limiting entre tests para que los contadores
   # de un test no afecten al siguiente.

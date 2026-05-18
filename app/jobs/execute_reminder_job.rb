@@ -67,7 +67,7 @@ class ExecuteReminderJob < ApplicationJob
     result = DispatchAction.new.call(device: device, context: reminder.message, trusted: true)
     result.either(
       ->(response) {
-        MqttPublisher.publish(device, response)
+        MqttPublishJob.perform_later(device.id, response)
         msg  = "⏰ *#{device.name}* → `#{response[:action]}`"
         msg += "\nValor: #{response[:value]}" if response[:value]
         msg += "\n_#{response[:reason]}_"

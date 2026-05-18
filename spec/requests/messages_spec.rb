@@ -91,7 +91,7 @@ RSpec.describe "Web MessagesController", type: :request do
       end
 
       it "ejecuta DispatchAction y publica al MQTT (no muestra JSON crudo)" do
-        post_message("abrí el riego")
+        perform_enqueued_jobs { post_message("abrí el riego") }
         expect(MqttPublisher).to have_received(:publish).with(device, hash_including(action: "open_valve"))
         # El assistant message persistido debe ser el resultado de la acción, no el JSON crudo
         last = conversation.messages.where(role: "assistant").last

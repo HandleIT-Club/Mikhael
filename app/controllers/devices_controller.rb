@@ -49,7 +49,7 @@ class DevicesController < ApplicationController
     else
       result = DispatchAction.new.call(device: @device, context: message, trusted: true)
       result.either(
-        ->(response) { @command_result = response; MqttPublisher.publish(@device, response) },
+        ->(response) { @command_result = response; MqttPublishJob.perform_later(@device.id, response) },
         ->(_error)   { @command_error  = "No se pudo obtener una respuesta. Intentá de nuevo." }
       )
     end

@@ -34,10 +34,10 @@ RSpec.describe ToolCallExecutor do
       expect(result.reply).to include("Riego").and include("open_valve")
     end
 
-    it "publica al MQTT" do
+    it "publica al MQTT (vía MqttPublishJob)" do
       executor = described_class.new(user_message: "abrí el riego", user: test_user)
       tool_json = %({"tool":"call_device","device_id":"esp32_riego","context":"abrir"})
-      executor.call(tool_json)
+      perform_enqueued_jobs { executor.call(tool_json) }
       expect(MqttPublisher).to have_received(:publish).with(device, hash_including(action: "open_valve"))
     end
 

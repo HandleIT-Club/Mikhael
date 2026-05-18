@@ -111,7 +111,7 @@ class ToolCallExecutor
     result = DispatchAction.new.call(device: device, context: full_context, trusted: true)
     result.either(
       ->(response) {
-        MqttPublisher.publish(device, response)
+        MqttPublishJob.perform_later(device.id, response)
         Result.message(format_device_reply(device, response))
       },
       ->(_) { Result.message("❌ No se pudo comandar #{device.name}.") }
