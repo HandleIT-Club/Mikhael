@@ -49,20 +49,26 @@ module Api
         render json: { error: "Token inválido" }, status: :unauthorized unless @device
       end
 
-      # Notifica a TODOS los admins con telegram_chat_id linkeado. Los devices
-      # son recursos compartidos del hogar — todos los admins quieren saber
-      # cuando un device hace algo. Si el día de mañana querés notificar solo
-      # a uno, se puede agregar Device#notify_user.
+      # Notifica a TODOS los admins con telegram_chat_id linkeado. Antes era
+      # síncrono dentro del request, con N admins × M devices = explosión de
+      # llamadas a Telegram. Ahora: persiste una PendingAdminNotification y
+      # encola NotifyAdminsJob con wait 30s. El job agrupa todas las pendings
+      # de la ventana en UN mensaje por admin (batching real).
       def notify_telegram(device, response)
         return unless response[:action].present?
-        emoji = response[:requires_confirmation] ? "⚠️" : "📡"
-        text  = "#{emoji} *#{device.name}* → `#{response[:action]}`"
-        text += "\nValor: #{response[:value]}" if response[:value]
-        text += "\n_#{response[:reason]}_"
 
-        User.where(admin: true).where.not(telegram_chat_id: nil).find_each do |admin|
-          TelegramClient.send_message(text, chat_id: admin.telegram_chat_id)
-        end
+        PendingAdminNotification.create!(
+          device:  device,
+          payload: {
+            "device_id"             => device.device_id,
+            "device_name"           => device.name,
+            "action"                => response[:action],
+            "value"                 => response[:value],
+            "reason"                => response[:reason],
+            "requires_confirmation" => response[:requires_confirmation]
+          }
+        )
+        NotifyAdminsJob.set(wait: 30.seconds).perform_later
       end
 
       def error_status(error)
