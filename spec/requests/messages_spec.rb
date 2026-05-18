@@ -190,5 +190,21 @@ RSpec.describe "Web MessagesController", type: :request do
       expect(response).to have_http_status(:bad_request)
       expect(JSON.parse(response.body)["error"]).to eq("no_audio")
     end
+
+    it "rechaza con 422 si el archivo supera el tamaño máximo (defensa anti-OOM)" do
+      allow(Ai::WhisperUploadValidator).to receive(:validate_uploaded_file)
+        .and_return(Ai::WhisperUploadValidator::Result.new(ok: false, reason: :too_large))
+      post_audio
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(JSON.parse(response.body)["error"]).to eq("too_large")
+    end
+
+    it "rechaza con 422 si el MIME no está en el allowlist" do
+      allow(Ai::WhisperUploadValidator).to receive(:validate_uploaded_file)
+        .and_return(Ai::WhisperUploadValidator::Result.new(ok: false, reason: :bad_mime))
+      post_audio
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(JSON.parse(response.body)["error"]).to eq("bad_mime")
+    end
   end
 end

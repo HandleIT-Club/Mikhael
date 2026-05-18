@@ -10,6 +10,12 @@ class MessagesController < ApplicationController
     file = params[:audio]
     return render json: { error: "no_audio" }, status: :bad_request if file.blank?
 
+    validation = Ai::WhisperUploadValidator.validate_uploaded_file(file)
+    unless validation.ok?
+      Rails.logger.warn("MessagesController#transcribe: rechazado upload (#{validation.reason}) size=#{file.try(:size)} mime=#{file.try(:content_type)}")
+      return render json: { error: validation.reason.to_s }, status: :unprocessable_content
+    end
+
     case Ai::WhisperClient.new.transcribe(file.read, filename: file.original_filename, language: AssistantContext.language)
     in Success(text)
       render json: { text: text }

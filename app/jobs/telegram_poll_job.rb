@@ -102,6 +102,13 @@ class TelegramPollJob < ApplicationJob
       return nil
     end
 
+    validation = Ai::WhisperUploadValidator.validate_telegram_voice(voice)
+    unless validation.ok?
+      Rails.logger.warn("TelegramPollJob#transcribe_voice: rechazado (#{validation.reason}) duration=#{voice["duration"]} size=#{voice["file_size"]} mime=#{voice["mime_type"]}")
+      TelegramClient.send_message(reject_voice_message(validation.reason), chat_id: chat_id)
+      return nil
+    end
+
     file_path = TelegramClient.get_file(voice["file_id"])
     unless file_path
       TelegramClient.send_message("No pude acceder al audio. ¿Podés escribirlo?", chat_id: chat_id)
@@ -127,6 +134,15 @@ class TelegramPollJob < ApplicationJob
     else
       TelegramClient.send_message("No pude entender el audio. ¿Podés escribirlo?", chat_id: chat_id)
       nil
+    end
+  end
+
+  def reject_voice_message(reason)
+    case reason
+    when :too_long  then "🎤 El audio es muy largo (máximo 5 minutos). ¿Lo podés acortar o escribir?"
+    when :too_large then "🎤 El audio pesa demasiado (máximo 25 MB). ¿Lo podés acortar o escribir?"
+    when :bad_mime  then "🎤 Formato de audio no soportado. Mandá una nota de voz normal."
+    else "🎤 No puedo procesar ese audio. ¿Lo podés escribir?"
     end
   end
 end

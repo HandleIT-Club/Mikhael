@@ -75,14 +75,31 @@ RSpec.describe ToolCallExecutor do
       expect(executor.call(tool_json).reply).to match(/No encontré el dispositivo/i)
     end
 
-    it "dedup silencioso: segundo idéntico devuelve Result.silenced" do
+    it "dedup dentro de la misma respuesta del LLM: segundo idéntico al instante devuelve mensaje informativo (no silenced)" do
       executor = described_class.new(user_message: "recordame en 5 min algo", user: test_user)
       tool_json = %({"tool":"create_reminder","scheduled_for":"#{5.minutes.from_now.utc.iso8601}","message":"algo","kind":"notify","device_id":null})
-      executor.call(tool_json)
+
+      expect { executor.call(tool_json) }.to change(Reminder, :count).by(1)
+
       result = executor.call(tool_json)
       expect(result).not_to be_nil
-      expect(result).to be_silenced
-      expect(result.reply).to be_nil
+      expect(result).not_to be_silenced
+      expect(result.reply).to match(/Ya tenés ese recordatorio/i)
+      # Y NO se crea uno nuevo
+      expect(Reminder.count).to eq(1)
+    end
+
+    it "dos recordatorios idénticos separados por >3s SÍ se crean ambos (no se silencia uno legítimo)" do
+      executor = described_class.new(user_message: "recordame en 5 min algo", user: test_user)
+      tool_json = %({"tool":"create_reminder","scheduled_for":"#{5.minutes.from_now.utc.iso8601}","message":"algo","kind":"notify","device_id":null})
+
+      expect { executor.call(tool_json) }.to change(Reminder, :count).by(1)
+
+      travel_to(5.seconds.from_now) do
+        # Mismo mensaje, scheduled_for nuevo pero similar → fuera de la ventana
+        new_tool = %({"tool":"create_reminder","scheduled_for":"#{5.minutes.from_now.utc.iso8601}","message":"algo","kind":"notify","device_id":null})
+        expect { executor.call(new_tool) }.to change(Reminder, :count).by(1)
+      end
     end
   end
 

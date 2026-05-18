@@ -182,8 +182,8 @@ class ToolCallExecutor
 
   def persist_reminder(scheduled_for:, message:, kind:, device_id:)
     if (existing = recent_duplicate(message, scheduled_for))
-      Rails.logger.info("persist_reminder: duplicado de Reminder ##{existing.id} — silencioso")
-      return Result.silenced  # el primer turno ya respondió, no mostramos nada
+      Rails.logger.info("persist_reminder: dedup contra Reminder ##{existing.id} (mismo mensaje en ventana corta)")
+      return Result.message(duplicate_reply(existing))
     end
 
     reminder = @user.reminders.new(scheduled_for: scheduled_for, message: message, kind: kind, device_id: device_id)
@@ -207,11 +207,26 @@ class ToolCallExecutor
     "Recordatorio ##{reminder.id} programado para el #{formatted}: #{reminder.message}"
   end
 
-  # Dedup scoped al user — dos users con el mismo recordatorio no se pisan.
+  def duplicate_reply(existing)
+    formatted = existing.scheduled_for.in_time_zone(UserTimezone.current).strftime("%d/%m a las %H:%M")
+    "⏰ Ya tenés ese recordatorio programado para el *#{formatted}* (##{existing.id}). Si querés uno extra, dejá pasar unos segundos y pedímelo de nuevo."
+  end
+
+  # Dedup acotado: solo caza reintentos rapidísimos del LLM dentro del mismo
+  # turno. Antes la ventana era 1 minuto / 30 segundos, lo que silenciaba
+  # intentos legítimos del usuario (pedir dos recordatorios "en 20 minutos"
+  # seguidos). Idempotency-Key a nivel HTTP cubre los reintentos automáticos;
+  # esta heurística queda como safety-net para tool_calls duplicados dentro
+  # de la misma respuesta del modelo.
+  RECENT_DUPLICATE_TIME_WINDOW    = 10.seconds.freeze
+  RECENT_DUPLICATE_CREATED_WINDOW = 3.seconds.freeze
+
   def recent_duplicate(message, scheduled_for)
     @user.reminders.where(message: message, executed_at: nil)
-                   .where("scheduled_for BETWEEN ? AND ?", scheduled_for - 1.minute, scheduled_for + 1.minute)
-                   .where("created_at > ?", 30.seconds.ago)
+                   .where("scheduled_for BETWEEN ? AND ?",
+                          scheduled_for - RECENT_DUPLICATE_TIME_WINDOW,
+                          scheduled_for + RECENT_DUPLICATE_TIME_WINDOW)
+                   .where("created_at > ?", RECENT_DUPLICATE_CREATED_WINDOW.ago)
                    .first
   end
 

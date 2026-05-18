@@ -142,15 +142,21 @@ RSpec.describe ProcessUserMessage do
     end
   end
 
-  describe "tool call con dedup silencioso (Reminder duplicado)" do
+  describe "tool call con dedup de Reminder duplicado" do
     let(:future_iso) { 5.minutes.from_now.utc.iso8601 }
     let(:tool_json)  { %({"tool":"create_reminder","scheduled_for":"#{future_iso}","message":"dormir","kind":"notify","device_id":null}) }
     let(:ai_response) { AiResponse.new(content: tool_json, model: "m", provider: "p") }
 
-    it "retorna kind=:dedup en la segunda llamada idéntica" do
-      operation.call("recordame en 5 min dormir") # crea
-      second = operation.call("recordame en 5 min dormir") # dedup
-      expect(second.value!.kind).to eq(:dedup)
+    it "el segundo idéntico al instante devuelve mensaje informativo (no silenciado) y NO crea otro Reminder" do
+      operation.call("recordame en 5 min dormir")
+      expect(Reminder.count).to eq(1)
+
+      second = operation.call("recordame en 5 min dormir")
+      outcome = second.value!
+
+      expect(outcome.kind).to eq(:ai)
+      expect(outcome.assistant_message.content).to match(/Ya tenés ese recordatorio/i)
+      expect(Reminder.count).to eq(1)
     end
   end
 end

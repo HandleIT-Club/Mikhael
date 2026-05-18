@@ -14,14 +14,17 @@ module Ai
 
     def chat(messages:, model:)
       build_response(build_llm_chat(messages, model).complete.content, model, @our_provider)
-    rescue Errno::ECONNREFUSED
+    rescue Errno::ECONNREFUSED => e
+      log_failure(:chat, model, :unreachable, e)
       Failure(@unavailable_failure)
-    rescue RubyLLM::UnauthorizedError
+    rescue RubyLLM::UnauthorizedError => e
+      log_failure(:chat, model, :invalid_api_key, e)
       Failure(:invalid_api_key)
-    rescue RubyLLM::RateLimitError
+    rescue RubyLLM::RateLimitError => e
+      log_failure(:chat, model, :rate_limited, e)
       Failure(:rate_limited)
     rescue => e
-      Rails.logger.error("#{self.class}(#{@our_provider}) error: #{e.message}")
+      log_failure(:chat, model, :ai_error, e)
       Failure(:ai_error)
     end
 
@@ -31,18 +34,33 @@ module Ai
         block.call(delta) if delta.present? && block
       end
       build_response(response.content.to_s, model, @our_provider)
-    rescue Errno::ECONNREFUSED
+    rescue Errno::ECONNREFUSED => e
+      log_failure(:stream, model, :unreachable, e)
       Failure(@unavailable_failure)
-    rescue RubyLLM::UnauthorizedError
+    rescue RubyLLM::UnauthorizedError => e
+      log_failure(:stream, model, :invalid_api_key, e)
       Failure(:invalid_api_key)
-    rescue RubyLLM::RateLimitError
+    rescue RubyLLM::RateLimitError => e
+      log_failure(:stream, model, :rate_limited, e)
       Failure(:rate_limited)
     rescue => e
-      Rails.logger.error("#{self.class}(#{@our_provider}) stream error: #{e.message}")
+      log_failure(:stream, model, :ai_error, e)
       Failure(:ai_error)
     end
 
     private
+
+    # Cada fallo se loggea con suficiente contexto para triagear sin tener que
+    # reproducir: qué provider, qué modelo, qué método, qué categoría y el
+    # mensaje crudo. Antes los rescues específicos eran silenciosos y un
+    # Ollama caído pasaba desapercibido (el dispatcher hacía fallback sin
+    # dejar traza). Nivel `warn` porque son recuperables (hay fallback chain).
+    def log_failure(method, model, reason, error)
+      Rails.logger.warn(
+        "#{self.class}(#{@our_provider})##{method} model=#{model} reason=#{reason} " \
+        "error=#{error.class}: #{error.message}"
+      )
+    end
 
     def build_llm_chat(messages, model)
       llm_chat = RubyLLM.chat(model: model, provider: @llm_provider, assume_model_exists: true)
