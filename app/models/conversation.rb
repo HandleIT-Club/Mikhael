@@ -23,8 +23,20 @@ class Conversation < ApplicationRecord
     messages.where.not(role: "system").order(:created_at)
   end
 
+  # Mensajes para mostrar al user (web/Telegram/CLI). Excluye los "internos"
+  # del multi-turn function calling:
+  #   - role "tool": observations crudas del Executor (JSON)
+  #   - role "assistant" con tool_calls + content vacío: el AI emitió solo tools
+  # El reply final (assistant sin tool_calls, con content real) sí se ve.
+  def displayable_messages
+    chat_messages.where.not(role: "tool")
+                 .where("role != 'assistant' OR tool_calls IS NULL OR tool_calls = '' OR content != ''")
+  end
+
   # Mensajes que el AI debe recibir como contexto — excluye los anteriores al
   # context_cutoff_at (marcado cuando se genera una Memory de la conversación).
+  # NO excluye tool/assistant-con-tool_calls: el AI necesita ver su propio
+  # historial de function calls para razonar sobre el próximo paso.
   def context_messages
     base = messages.where.not(role: "system").order(:created_at)
     context_cutoff_at ? base.where("created_at > ?", context_cutoff_at) : base

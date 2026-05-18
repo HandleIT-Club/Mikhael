@@ -81,7 +81,9 @@ class CreateMessage
     system_prompt = { role: "system", content: prompt }
     messages      = conversation.context_messages
     messages      = messages.last(HISTORY_LIMIT_WITH_OVERRIDE) if system_prompt_override
-    chat_history  = messages.map { |m| { role: m.role, content: m.content } }
+    # v3.1: usamos to_ai_payload para que role "tool" lleve tool_call_id y
+    # role "assistant" con tool_calls los exponga al modelo (multi-turn).
+    chat_history  = messages.map(&:to_ai_payload)
     [ system_prompt ] + Array(primer) + chat_history
   end
 

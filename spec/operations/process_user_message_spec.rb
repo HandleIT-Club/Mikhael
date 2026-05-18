@@ -162,4 +162,93 @@ RSpec.describe ProcessUserMessage do
       expect(Reminder.count).to eq(1)
     end
   end
+
+  describe "v3.1: multi-turn loop con function calling nativo" do
+    let!(:device) { create(:device, device_id: "esp32_riego", name: "Riego", actions: %w[open_valve query_state]) }
+
+    let(:list_devices_tool_call) {
+      AiResponse.new(
+        content:    "",
+        model:      "llama-3.3-70b-versatile",
+        provider:   "groq",
+        tool_calls: [ { "id" => "c1", "type" => "function",
+                        "function" => { "name" => "list_devices", "arguments" => "{}" } } ],
+        finish_reason: "tool_calls"
+      )
+    }
+
+    let(:call_device_tool_call) {
+      AiResponse.new(
+        content:    "",
+        model:      "llama-3.3-70b-versatile",
+        provider:   "groq",
+        tool_calls: [ { "id" => "c2", "type" => "function",
+                        "function" => { "name" => "call_device",
+                                        "arguments" => { device_id: "esp32_riego", action: "open_valve", value: 60 }.to_json } } ],
+        finish_reason: "tool_calls"
+      )
+    }
+
+    let(:text_reply) {
+      AiResponse.new(content: "Listo, abrí el riego.", model: "llama-3.3-70b-versatile", provider: "groq")
+    }
+
+    before { allow(MqttPublisher).to receive(:publish) }
+
+    it "1 turno con tool_call: AI emite tool → ejecutamos → AI responde texto" do
+      responses = [ Dry::Monads::Success(call_device_tool_call), Dry::Monads::Success(text_reply) ]
+      allow(mock_client).to receive(:stream) { responses.shift }
+
+      outcome = operation.call("abrí el riego un minuto").value!
+
+      expect(outcome.kind).to eq(:ai)
+      expect(outcome.assistant_message.content).to eq("Listo, abrí el riego.")
+      # 4 messages: user + assistant(con tool_calls) + tool result + assistant final
+      expect(conversation.messages.count).to eq(4)
+      expect(conversation.messages.where(role: "tool").count).to eq(1)
+      expect(ToolCallLog.where(tool_name: "call_device").count).to eq(1)
+    end
+
+    it "encadena 2 turnos: list_devices → call_device → reply" do
+      responses = [
+        Dry::Monads::Success(list_devices_tool_call),
+        Dry::Monads::Success(call_device_tool_call),
+        Dry::Monads::Success(text_reply)
+      ]
+      allow(mock_client).to receive(:stream) { responses.shift }
+
+      outcome = operation.call("revisá los devices y abrí el riego si está offline").value!
+
+      expect(outcome.kind).to eq(:ai)
+      expect(outcome.assistant_message.content).to eq("Listo, abrí el riego.")
+      # 2 tool_calls registrados, en orden
+      logs = ToolCallLog.order(:created_at).pluck(:tool_name)
+      expect(logs).to eq(%w[list_devices call_device])
+    end
+
+    it "MAX_TOOL_TURNS: si el AI nunca responde texto, paramos con warning" do
+      # Siempre devuelve tool_calls. Cuando lleguemos a 3, debe parar.
+      allow(mock_client).to receive(:stream).and_return(Dry::Monads::Success(list_devices_tool_call))
+
+      outcome = operation.call("loop infinito por favor").value!
+
+      expect(outcome.kind).to eq(:max_turns)
+      expect(outcome.assistant_message.content).to match(/3 vueltas/i)
+      expect(ToolCallLog.count).to eq(3)  # 3 ejecuciones antes de parar
+    end
+
+    it "Tools::Executor crea ToolCallLog con args + result correctos" do
+      responses = [ Dry::Monads::Success(call_device_tool_call), Dry::Monads::Success(text_reply) ]
+      allow(mock_client).to receive(:stream) { responses.shift }
+
+      operation.call("abrí el riego")
+
+      log = ToolCallLog.last
+      expect(log.user).to eq(user)
+      expect(log.conversation).to eq(conversation)
+      expect(log.args).to include("device_id" => "esp32_riego", "action" => "open_valve", "value" => 60)
+      expect(log.result).to include("queued" => true)
+      expect(log.latency_ms).to be >= 0
+    end
+  end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_05_18_161127) do
+ActiveRecord::Schema[8.1].define(version: 2026_05_18_161927) do
   create_table "conversations", force: :cascade do |t|
     t.datetime "context_cutoff_at"
     t.datetime "created_at", null: false
@@ -74,9 +74,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_18_161127) do
     t.string "model_id"
     t.string "provider"
     t.string "role"
+    t.string "tool_call_id"
+    t.text "tool_calls"
     t.datetime "updated_at", null: false
     t.index ["conversation_id", "created_at"], name: "index_messages_on_conversation_id_and_created_at"
     t.index ["conversation_id"], name: "index_messages_on_conversation_id"
+    t.index ["tool_call_id"], name: "index_messages_on_tool_call_id"
   end
 
   create_table "notifications", force: :cascade do |t|

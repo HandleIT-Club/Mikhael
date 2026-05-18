@@ -1,5 +1,6 @@
-<%# Agregar los últimos dos mensajes (user + assistant) al chat %>
-<% @conversation.chat_messages.last(2).each do |message| %>
+<%# Agregar los últimos dos mensajes visibles (user + assistant final) al chat.
+    displayable_messages excluye los internos del multi-turn function calling. %>
+<% @conversation.displayable_messages.last(2).each do |message| %>
   <%= turbo_stream.append "messages", partial: "messages/message", locals: { message: message } %>
 <% end %>
 

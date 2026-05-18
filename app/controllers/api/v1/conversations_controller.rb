@@ -45,7 +45,7 @@ module Api
           created_at: conversation.created_at,
           updated_at: conversation.updated_at
         }
-        data[:messages] = conversation.chat_messages.map { |m| serialize_message(m) } if include_messages
+        data[:messages] = conversation.displayable_messages.map { |m| serialize_message(m) } if include_messages
         data
       end
 
