@@ -154,7 +154,10 @@ RSpec.describe ProcessUserMessage do
       second = operation.call("recordame en 5 min dormir")
       outcome = second.value!
 
-      expect(outcome.kind).to eq(:ai)
+      # Antes este test esperaba kind=:ai porque la dedup corría DESPUÉS de
+      # llamar al AI. Ahora `preempt_from_intent` short-circuit'ea reminders
+      # antes del AI, así que el kind es :preempt y el AI nunca se invoca.
+      expect(outcome.kind).to eq(:preempt)
       expect(outcome.assistant_message.content).to match(/Ya tenés ese recordatorio/i)
       expect(Reminder.count).to eq(1)
     end

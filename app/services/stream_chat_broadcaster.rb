@@ -50,17 +50,29 @@ class StreamChatBroadcaster
   # que mandarle el buffer acumulado se renderiza duplicado. Acá calculamos
   # el delta local.
   #
+  # IMPORTANTE: PUM nos pasa la MISMA referencia de String que después muta
+  # con `<<`. Si guardamos `@last_sent = @buffer`, ambos quedan apuntando
+  # al mismo objeto y la próxima mutación de PUM "actualiza" @last_sent
+  # también — el cálculo de delta queda permanentemente vacío y solo el
+  # primer chunk llega al CLI. Usamos `dup` para fotografiar el contenido.
+  # Por la misma razón, snapshot del buffer antes de operar.
+  #
+  # force_encoding("UTF-8"): los chunks vienen de Net::HTTP read_body como
+  # ASCII-8BIT; JSON.generate alerta y a futuro fallará. Los providers
+  # devuelven UTF-8 válido, sólo hay que reetiquetar.
+  #
   # Además: si el AI está streameando JSON crudo de un tool call
   # (empieza con "{"), NO lo emitimos token-a-token — el CLI no puede
   # re-renderizar lo ya impreso. Esperamos a replace_streaming_placeholder
   # con el contenido final ya procesado por ToolCallExecutor.
   def stream_chunk(text)
-    @buffer = text.to_s
+    snapshot = text.to_s.dup.force_encoding("UTF-8")
+    @buffer = snapshot
     return if streaming_tool_json?
 
-    delta = @buffer.start_with?(@last_sent) ? @buffer[@last_sent.length..] : @buffer
+    delta = snapshot.start_with?(@last_sent) ? snapshot[@last_sent.length..] : snapshot
     return if delta.to_s.empty?
-    @last_sent = @buffer
+    @last_sent = snapshot
     @sse.write({ chunk: delta }.to_json)
   end
 
@@ -70,10 +82,12 @@ class StreamChatBroadcaster
   # el final, mandamos el delta restante (o el reemplazo completo si
   # difiere demasiado).
   def replace_streaming_placeholder(message)
-    final_content = message&.content.to_s
-    if @last_sent.empty? && final_content.present?
+    final_content = message&.content.to_s.dup.force_encoding("UTF-8")
+    last_sent     = @last_sent.dup.force_encoding("UTF-8")
+
+    if last_sent.empty? && final_content.present?
       @sse.write({ chunk: final_content }.to_json)
-    elsif final_content.present? && final_content != @last_sent
+    elsif final_content.present? && final_content != last_sent
       @sse.write({ replace: final_content }.to_json)
     end
     @sse.write({

@@ -109,7 +109,10 @@ RSpec.describe "Paridad de comportamiento entre surfaces" do
     end
   end
 
-  describe "ToolCallExecutor (create_reminder)" do
+  describe "ToolCallExecutor (create_reminder vía tool JSON del AI)" do
+    # Caso: el user_message NO matchea REMINDER_INTENT_RE (sin "recordame"
+    # ni variantes), por lo que el preempt NO dispara y el AI sí se llama.
+    # El AI emite el tool JSON y ToolCallExecutor lo ejecuta normalmente.
     let(:future_iso) { 5.minutes.from_now.utc.iso8601 }
     let(:tool_json)  { %({"tool":"create_reminder","scheduled_for":"#{future_iso}","message":"sacar basura","kind":"notify","device_id":null}) }
     let(:ai_response) { AiResponse.new(content: tool_json, model: "m", provider: "groq") }
@@ -117,7 +120,8 @@ RSpec.describe "Paridad de comportamiento entre surfaces" do
     %i[web telegram cli].each do |surface|
       it "en #{surface}: el AI emite create_reminder y el Reminder se crea (no solo texto)" do
         expect {
-          run_for(surface, "recordame en 5 min sacar la basura")
+          # "agendá" no matchea REMINDER_INTENT_RE → AI sí se llama
+          run_for(surface, "agendá esto: sacar basura en 5 min")
         }.to change(Reminder, :count).by(1)
 
         last = Reminder.last
@@ -127,24 +131,26 @@ RSpec.describe "Paridad de comportamiento entre surfaces" do
     end
   end
 
-  describe "fallback reminder_intent: AI se rinde y responde texto, NO el tool" do
-    # El AI a veces responde chat text en lugar del tool JSON ("¡Claro! Te
-    # recordaré en 1 minuto..."). ToolCallExecutor tiene una red de
-    # seguridad: si el user_message matchea REMINDER_INTENT_RE, creamos
-    # el Reminder igual desde el texto del user.
-    let(:ai_response) do
-      AiResponse.new(
-        content:  "¡Claro! Te recordaré en 1 minuto para testear Mikhael.",
-        model:    "m",
-        provider: "groq"
-      )
-    end
+  describe "preempt reminder_intent: short-circuit ANTES del AI" do
+    # Antes había dos paths para "recordame X":
+    #   1. AI emite tool JSON → ToolCallExecutor lo ejecuta (path feliz)
+    #   2. AI responde texto vagamente → ToolCallExecutor safety-net detecta
+    #      el intent en el user_message y crea el reminder igual.
+    # El problema del path 2: el AI ya streameó texto al CLI ("¡Claro! Te
+    # recordaré..."), después el reply real ("⏰ Recordatorio #5...") sale
+    # vía replace → CLI muestra double-output.
+    # Fix: si REMINDER_INTENT_RE matchea, hacemos short-circuit ANTES del
+    # AI. No streaming, no double-output, sin gastar tokens.
 
     %i[web telegram cli].each do |surface|
-      it "en #{surface}: crea el Reminder desde el user_message (red de seguridad)" do
+      it "en #{surface}: NO llama al AI y crea el Reminder desde el user_message" do
         expect {
           run_for(surface, "Recuerdame en 1 minuto testear mikhael")
         }.to change(Reminder, :count).by(1)
+
+        # El AI NO debe haber sido invocado — ese es el punto del preempt.
+        expect(mock_client).not_to have_received(:chat)
+        expect(mock_client).not_to have_received(:stream)
 
         last = Reminder.last
         expect(last.user_id).to eq(user.id)

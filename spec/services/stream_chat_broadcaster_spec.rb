@@ -37,6 +37,27 @@ RSpec.describe StreamChatBroadcaster do
       broadcaster.stream_chunk("Hola")
       expect(sse).to have_received(:write).once
     end
+
+    # Regresión: ProcessUserMessage acumula en un solo String que muta con
+    # `<<` y pasa la MISMA referencia a stream_chunk en cada token. Si
+    # guardamos @last_sent = @buffer, ambos quedan apuntando al mismo objeto
+    # y la siguiente mutación de PUM "actualiza" también @last_sent — el
+    # delta queda permanentemente vacío y sólo llega el primer chunk al CLI.
+    it "calcula delta correctamente cuando recibe la MISMA referencia de String mutada" do
+      broadcaster.show_streaming_placeholder
+
+      pum_buffer = +""
+      [ "¡", "Claro", "! ", "Estoy", " aquí." ].each do |delta|
+        pum_buffer << delta
+        broadcaster.stream_chunk(pum_buffer)
+      end
+
+      expect(sse).to have_received(:write).with({ chunk: "¡" }.to_json).ordered
+      expect(sse).to have_received(:write).with({ chunk: "Claro" }.to_json).ordered
+      expect(sse).to have_received(:write).with({ chunk: "! " }.to_json).ordered
+      expect(sse).to have_received(:write).with({ chunk: "Estoy" }.to_json).ordered
+      expect(sse).to have_received(:write).with({ chunk: " aquí." }.to_json).ordered
+    end
   end
 
   describe "#replace_streaming_placeholder" do

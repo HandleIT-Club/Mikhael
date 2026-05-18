@@ -56,6 +56,17 @@ class ProcessUserMessage
         return Success(reply_with_text(intent.reply, persist: intent.assistant_persist))
       end
 
+      # Reminder intent: detección temprana. Antes el AI se llamaba y
+      # ToolCallExecutor sobrescribía el output al final, causando double-output
+      # (en CLI: "¡Claro! Te recordaré... ↪ ⏰ Recordatorio #5: ..."). Acá
+      # cortamos el ciclo: si el usuario pidió un recordatorio, lo creamos
+      # determinísticamente sin gastar tokens del LLM.
+      preempt = ToolCallExecutor.new(user_message: content, user: @user, surface: @surface).preempt_from_intent
+      if preempt
+        Rails.logger.info("ProcessUserMessage: preempt (reminder intent) — content=#{content.truncate(40).inspect}")
+        return Success(reply_with_text(preempt.reply, persist: preempt.assistant_persist, kind: :preempt))
+      end
+
       Rails.logger.info("ProcessUserMessage: AI turn — model=#{@conversation.model_id} provider=#{@conversation.provider}")
       run_ai_turn(content, user_message, relevant_memories)
     end
@@ -67,13 +78,15 @@ class ProcessUserMessage
     @conversation.messages.create!(role: "user", content: content)
   end
 
-  # Para slash commands e intent router. Persiste un assistant message y lo
-  # muestra inmediato. No pasa por el AI ni streaming.
-  def reply_with_text(reply_text, persist: nil)
+  # Para slash commands, intent router y preempt. Persiste un assistant
+  # message y lo muestra inmediato. No pasa por el AI ni streaming.
+  # `kind:` permite distinguir el origen en el Outcome (:deterministic vs
+  # :preempt) — útil para tests y métricas.
+  def reply_with_text(reply_text, persist: nil, kind: :deterministic)
     assistant_msg = @conversation.messages.create!(role: "assistant", content: persist || reply_text)
     @broadcaster.append_message(assistant_msg)
     maybe_update_title
-    Outcome.new(kind: :deterministic, assistant_message: assistant_msg)
+    Outcome.new(kind: kind, assistant_message: assistant_msg)
   end
 
   def run_ai_turn(content, user_message, relevant_memories = [])

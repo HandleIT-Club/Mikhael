@@ -90,6 +90,19 @@ class ToolCallExecutor
     nil
   end
 
+  # Detección temprana: si el mensaje del usuario es claramente un pedido de
+  # recordatorio, lo ejecutamos ANTES de llamar al AI. Evita:
+  #   - Latencia del AI streaming texto que será sobrescrito
+  #   - Double-output en CLI ("¡Claro!... ↪ ⏰ Recordatorio #5")
+  #   - Tokens gastados en una respuesta descartada
+  # Mantenemos el fallback de #call por si el AI se llama igual desde otro
+  # contexto y se rinde.
+  def preempt_from_intent
+    return nil unless reminder_intent?(@user_message)
+    Rails.logger.info("ToolCallExecutor: reminder intent detectado ANTES del AI — short-circuit.")
+    create_reminder_from_user_message
+  end
+
   def reminder_intent?(text)
     REMINDER_INTENT_RE.match?(text.to_s)
   end
