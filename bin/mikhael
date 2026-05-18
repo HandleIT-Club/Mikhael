@@ -21,6 +21,15 @@ require "io/console"  # noecho para password input
 require "faraday"
 require "faraday/retry"
 
+# Módulos del CLI agrupados por responsabilidad. Hoy: voz por terminal,
+# polling de notificaciones (recordatorios que llegan al CLI vía
+# /api/v1/notifications). bin/mikhael sigue siendo el entry point y orquesta;
+# la lógica nueva vive en lib/cli/.
+$LOAD_PATH.unshift(File.join(RAILS_PROJECT, "lib"))
+require "cli/voice"
+require "cli/transcribe_client"
+require "cli/notifications_poller"
+
 # Cargar variables del .env del proyecto Mikhael (sin pisar las que ya estén en el shell).
 env_file = File.join(RAILS_PROJECT, ".env")
 if File.exist?(env_file)
@@ -958,6 +967,7 @@ class Agent
   # ── Chat ──────────────────────────────────────────────────────────
 
   def chat_loop
+    poller = start_notifications_poller
     loop do
       input = prompt_user
       break if exit_command?(input)
@@ -965,6 +975,63 @@ class Agent
       break if @conversation.nil?
       send_and_respond(input)
     end
+  ensure
+    poller&.stop
+  end
+
+  # Thread aparte que pollea /api/v1/notifications cada 5s. Cuando llega un
+  # reminder o respuesta de device, lo imprime con un beep arriba del prompt
+  # (que readline va a re-renderizar la próxima vez que typees algo). Sin
+  # esto el CLI nunca recibía recordatorios — Telegram era la única surface.
+  def start_notifications_poller
+    return nil if RailsClient.api_token.to_s.strip.empty?
+    Cli::NotificationsPoller.new(
+      url:       RAILS_URL,
+      api_token: RailsClient.api_token,
+      interval:  5,
+      on_notification: ->(notif) {
+        text = notif.dig("payload", "text") || notif["kind"]
+        # \a = bell, llama la atención sin romper el prompt actual.
+        print "\a"
+        puts
+        puts C.gold("🔔 #{text}")
+        print C.cyan("Vos: ") # repintamos el prompt para que readline siga normal
+        $stdout.flush
+      }
+    ).start
+  rescue StandardError => e
+    Rails.logger&.warn("notifications poller no arrancó: #{e.message}") rescue nil
+    nil
+  end
+
+  # Graba audio local, lo manda al endpoint /transcribe y devuelve el texto
+  # que el caller inserta como mensaje en la conversación.
+  def record_voice_and_transcribe
+    unless Cli::Voice.available?
+      puts C.red("  ✗ Voz no disponible: #{Cli::Voice.install_hint}")
+      return nil
+    end
+
+    puts C.dim("  🎤 Grabando — Enter para cortar...")
+    path = Cli::Voice.record do |pid|
+      $stdin.gets
+      Cli::Voice.stop_recorder(pid)
+    end
+
+    puts C.dim("  ⏳ Transcribiendo...")
+    client = Cli::TranscribeClient.new(
+      url:             RAILS_URL,
+      conversation_id: @conversation["id"],
+      api_token:       RailsClient.api_token
+    )
+    text = client.transcribe(path)
+    puts C.green("  📝 #{text}")
+    text
+  rescue Cli::Voice::Unavailable, Cli::Voice::RecordingError, Cli::TranscribeClient::TranscribeError => e
+    puts C.red("  ✗ #{e.message}")
+    nil
+  ensure
+    File.delete(path) if path && File.exist?(path) rescue nil
   end
 
   def send_and_respond(content)
@@ -1105,6 +1172,9 @@ class Agent
     when "memorias", "memories"
       MemoriesMenu.run
       return ""
+    when "voz", "/voz", "voice", "/voice"
+      transcribed = record_voice_and_transcribe
+      return transcribed.to_s
     end
     input
   end
@@ -1119,7 +1189,7 @@ class Agent
     puts C.gold("║") + C.ivory("           M I K H A E L              ") + C.gold("║")
     puts C.gold("╚══════════════════════════════════════╝")
     puts C.cyan("Modo: #{@agent_mode ? 'Agente' : 'Chat'}")
-    puts C.cyan("Comandos: salir · limpiar · convs · open · dispositivos · memorias")
+    puts C.cyan("Comandos: salir · limpiar · convs · open · dispositivos · memorias · voz")
     puts
   end
 end
