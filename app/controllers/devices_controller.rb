@@ -12,14 +12,26 @@ class DevicesController < ApplicationController
     @new_device = Device.new
     @reveal_token = flash[:reveal_token]
     @reveal_device_id = flash[:reveal_device_id]
+    @reveal_mqtt_password = flash[:reveal_mqtt_password]
+    @reveal_mqtt_username = flash[:reveal_mqtt_username]
   end
 
   def create
     @device = Device.new(device_params)
     if @device.save
+      # Sincroniza el broker AHORA con la credencial plain en memoria.
+      # `perform_now` evita que el plain quede persistido en Solid Queue.
+      mqtt_plain = @device.mqtt_password_plain
+      sync_mosquitto_for_creation(@device, mqtt_plain)
+
       redirect_to devices_path,
-                  notice: "Dispositivo creado. Guardá el token — solo se muestra una vez.",
-                  flash: { reveal_token: @device.token, reveal_device_id: @device.id }
+                  notice: "Dispositivo creado. Guardá el token y la credencial MQTT — solo se muestran una vez.",
+                  flash: {
+                    reveal_token:         @device.token,
+                    reveal_device_id:     @device.id,
+                    reveal_mqtt_username: @device.mqtt_username,
+                    reveal_mqtt_password: mqtt_plain
+                  }
     else
       @devices = Device.order(:name)
       @new_device = @device
@@ -36,7 +48,9 @@ class DevicesController < ApplicationController
   end
 
   def destroy
+    username = @device.mqtt_username
     @device.destroy
+    MosquittoReloadJob.perform_later(action: :remove, username: username) if username.present?
     redirect_to devices_path, status: :see_other
   end
 
@@ -49,7 +63,7 @@ class DevicesController < ApplicationController
     else
       result = DispatchAction.new.call(device: @device, context: message, trusted: true)
       result.either(
-        ->(response) { @command_result = response; MqttPublisher.publish(@device, response) },
+        ->(response) { @command_result = response; MqttPublishJob.perform_later(@device.id, response) },
         ->(_error)   { @command_error  = "No se pudo obtener una respuesta. Intentá de nuevo." }
       )
     end
@@ -76,5 +90,23 @@ class DevicesController < ApplicationController
 
   def device_params
     params.expect(device: %i[device_id name system_prompt security_level actions])
+  end
+
+  # Encolamos sincrónicamente (`perform_now`) porque el plain password vive
+  # solo en memoria del request — pasarlo via Solid Queue lo persistiría en
+  # `solid_queue_jobs.arguments`, exactamente lo que queremos evitar.
+  # Si Mosquitto está caído, el operador rebuildea con `bin/rails mqtt:resync`
+  # (cuando la mqtt:rebuild_credentials task exista — TODO v3).
+  def sync_mosquitto_for_creation(device, plain)
+    MosquittoReloadJob.perform_now(
+      action:         :add,
+      device_id:      device.id,
+      plain_password: plain
+    )
+  rescue => e
+    Rails.logger.error("DevicesController#create: Mosquitto sync falló: #{e.class} #{e.message}")
+    # No interrumpimos el flujo del usuario — el device se creó, la credencial
+    # MQTT está en DB y la pantalla siguiente muestra el snippet. El admin
+    # puede correr `bin/rails mqtt:resync` o regenerar la credencial.
   end
 end

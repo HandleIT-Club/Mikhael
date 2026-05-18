@@ -91,7 +91,7 @@ RSpec.describe "Web MessagesController", type: :request do
       end
 
       it "ejecuta DispatchAction y publica al MQTT (no muestra JSON crudo)" do
-        post_message("abrí el riego")
+        perform_enqueued_jobs { post_message("abrí el riego") }
         expect(MqttPublisher).to have_received(:publish).with(device, hash_including(action: "open_valve"))
         # El assistant message persistido debe ser el resultado de la acción, no el JSON crudo
         last = conversation.messages.where(role: "assistant").last
@@ -189,6 +189,22 @@ RSpec.describe "Web MessagesController", type: :request do
       post transcribe_conversation_messages_path(conversation)
       expect(response).to have_http_status(:bad_request)
       expect(JSON.parse(response.body)["error"]).to eq("no_audio")
+    end
+
+    it "rechaza con 422 si el archivo supera el tamaño máximo (defensa anti-OOM)" do
+      allow(Ai::WhisperUploadValidator).to receive(:validate_uploaded_file)
+        .and_return(Ai::WhisperUploadValidator::Result.new(ok: false, reason: :too_large))
+      post_audio
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(JSON.parse(response.body)["error"]).to eq("too_large")
+    end
+
+    it "rechaza con 422 si el MIME no está en el allowlist" do
+      allow(Ai::WhisperUploadValidator).to receive(:validate_uploaded_file)
+        .and_return(Ai::WhisperUploadValidator::Result.new(ok: false, reason: :bad_mime))
+      post_audio
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(JSON.parse(response.body)["error"]).to eq("bad_mime")
     end
   end
 end

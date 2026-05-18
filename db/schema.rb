@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_05_16_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_05_18_014155) do
   create_table "conversations", force: :cascade do |t|
     t.datetime "context_cutoff_at"
     t.datetime "created_at", null: false
@@ -29,13 +29,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_16_140000) do
     t.datetime "created_at", null: false
     t.string "device_id", null: false
     t.datetime "last_seen_at"
+    t.string "mqtt_password_digest"
+    t.string "mqtt_username"
     t.string "name", null: false
     t.string "security_level", default: "normal", null: false
     t.text "system_prompt", default: "", null: false
     t.string "token", null: false
     t.datetime "updated_at", null: false
     t.index ["device_id"], name: "index_devices_on_device_id", unique: true
+    t.index ["mqtt_username"], name: "index_devices_on_mqtt_username", unique: true, where: "mqtt_username IS NOT NULL"
     t.index ["token"], name: "index_devices_on_token", unique: true
+  end
+
+  create_table "idempotency_records", force: :cascade do |t|
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.string "key", null: false
+    t.integer "owner_id", null: false
+    t.string "owner_type", null: false
+    t.string "request_hash", null: false
+    t.text "response_body"
+    t.integer "response_status"
+    t.datetime "updated_at", null: false
+    t.index ["completed_at"], name: "index_idempotency_records_on_completed_at"
+    t.index ["owner_type", "owner_id", "key"], name: "index_idempotency_records_on_owner_and_key", unique: true
+    t.index ["owner_type", "owner_id"], name: "index_idempotency_records_on_owner"
   end
 
   create_table "memories", force: :cascade do |t|
@@ -59,6 +77,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_16_140000) do
     t.datetime "updated_at", null: false
     t.index ["conversation_id", "created_at"], name: "index_messages_on_conversation_id_and_created_at"
     t.index ["conversation_id"], name: "index_messages_on_conversation_id"
+  end
+
+  create_table "notifications", force: :cascade do |t|
+    t.datetime "cli_delivered_at"
+    t.datetime "created_at", null: false
+    t.string "kind", null: false
+    t.text "payload", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id", null: false
+    t.index ["created_at"], name: "index_notifications_on_created_at"
+    t.index ["user_id", "cli_delivered_at"], name: "index_notifications_on_user_id_and_cli_delivered_at"
+    t.index ["user_id"], name: "index_notifications_on_user_id"
+  end
+
+  create_table "pending_admin_notifications", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.datetime "delivered_at"
+    t.integer "device_id"
+    t.text "payload", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_pending_admin_notifications_on_created_at"
+    t.index ["delivered_at"], name: "index_pending_admin_notifications_on_delivered_at"
+    t.index ["device_id"], name: "index_pending_admin_notifications_on_device_id"
   end
 
   create_table "reminders", force: :cascade do |t|
@@ -103,6 +144,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_16_140000) do
   add_foreign_key "memories", "conversations"
   add_foreign_key "memories", "users"
   add_foreign_key "messages", "conversations"
+  add_foreign_key "notifications", "users"
+  add_foreign_key "pending_admin_notifications", "devices", on_delete: :nullify
   add_foreign_key "reminders", "devices", on_delete: :nullify
   add_foreign_key "reminders", "users"
   add_foreign_key "settings", "users"

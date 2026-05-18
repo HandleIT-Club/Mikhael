@@ -59,11 +59,28 @@
                     data: { turbo_confirm: "¿Eliminar #{device.name}? Esta acción no se puede deshacer." } %>
             </div>
 
-            <%# Token (solo se muestra recién creado o regenerado) %>
+            <%# Token + credencial MQTT (solo se muestra recién creado o regenerado) %>
             <% if @reveal_device_id == device.id && @reveal_token %>
-              <div class="mb-3 p-3 bg-amber-500/5 border border-amber-500/40 rounded-lg space-y-1">
-                <p class="text-xs text-amber-400 font-medium">Token nuevo — guardalo, no se vuelve a mostrar.</p>
-                <code class="block text-xs text-amber-300 font-mono break-all"><%= @reveal_token %></code>
+              <div class="mb-3 p-3 bg-amber-500/5 border border-amber-500/40 rounded-lg space-y-2">
+                <p class="text-xs text-amber-400 font-medium">Credenciales nuevas — guardalas, no se vuelven a mostrar.</p>
+                <div>
+                  <span class="text-xs text-zinc-500">API token (HTTP):</span>
+                  <code class="block text-xs text-amber-300 font-mono break-all"><%= @reveal_token %></code>
+                </div>
+                <% if @reveal_mqtt_username && @reveal_mqtt_password %>
+                  <div>
+                    <span class="text-xs text-zinc-500">MQTT username:</span>
+                    <code class="block text-xs text-amber-300 font-mono break-all"><%= @reveal_mqtt_username %></code>
+                  </div>
+                  <div>
+                    <span class="text-xs text-zinc-500">MQTT password:</span>
+                    <code class="block text-xs text-amber-300 font-mono break-all"><%= @reveal_mqtt_password %></code>
+                  </div>
+                  <details class="mt-2">
+                    <summary class="text-xs text-amber-400 cursor-pointer hover:text-amber-300 select-none">📋 Snippet ESP32 (Arduino + PubSubClient)</summary>
+                    <pre class="mt-2 p-2 bg-zinc-950 border border-zinc-800 rounded text-[10px] text-zinc-300 font-mono overflow-x-auto"><code><%= render "devices/esp32_snippet", device: device, mqtt_username: @reveal_mqtt_username, mqtt_password: @reveal_mqtt_password %></code></pre>
+                  </details>
+                <% end %>
               </div>
             <% else %>
               <div class="mb-3 p-2 bg-zinc-950 border border-zinc-800 rounded-lg flex items-center gap-2">

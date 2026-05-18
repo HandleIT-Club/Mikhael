@@ -1,3 +1,4 @@
 web: bin/rails server
 css: bin/rails tailwindcss:watch
 jobs: bin/jobs
+mqtt: mosquitto -c config/mosquitto/mosquitto.dev.conf -v

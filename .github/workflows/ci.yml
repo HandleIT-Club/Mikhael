@@ -53,3 +53,38 @@ jobs:
       - name: Lint code for consistent style
         run: bin/rubocop -f github
 
+  test:
+    runs-on: ubuntu-latest
+
+    # Mosquitto corriendo durante los specs para integration tests del
+    # MqttPublishJob / publisher real. Los specs unitarios siguen usando
+    # mocks y no dependen del broker.
+    services:
+      mosquitto:
+        image: eclipse-mosquitto:2
+        ports:
+          - 1883:1883
+
+    env:
+      RAILS_ENV: test
+      MQTT_URL: mqtt://localhost:1883
+      # Chrome cold-start en runners puede tardar >10s. Defense in depth
+      # frente al re-register de :cuprite que hace Rails 8.
+      FERRUM_PROCESS_TIMEOUT: "60"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+
+      - name: Prepare test database
+        run: bin/rails db:test:prepare
+
+      - name: Run RSpec
+        run: bundle exec rspec --format progress
+

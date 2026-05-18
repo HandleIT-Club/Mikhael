@@ -19,10 +19,16 @@ RSpec.configure do |config|
 
   config.include FactoryBot::Syntax::Methods
   config.include ActiveSupport::Testing::TimeHelpers
+  config.include ActiveJob::TestHelper
 
   # Limpiamos el store de rate limiting entre tests para que los contadores
-  # de un test no afecten al siguiente.
-  config.before { RATE_LIMIT_STORE.clear }
+  # de un test no afecten al siguiente. Rails.cache también se limpia porque
+  # algunos jobs (NotifyAdminsJob, TelegramPollJob) usan advisory locks ahí
+  # y si un test los deja seteados, los siguientes specs no entran al lock.
+  config.before do
+    RATE_LIMIT_STORE.clear
+    Rails.cache.clear
+  end
 
   # Reset Current.user entre tests para que el state thread-local no se
   # filtre. CurrentAttributes hace esto automáticamente entre requests

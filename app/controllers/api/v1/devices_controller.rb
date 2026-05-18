@@ -53,7 +53,7 @@ module Api
 
         result = DispatchAction.new.call(device: @device, context: message, trusted: true)
         result.either(
-          ->(response) { MqttPublisher.publish(@device, response); render json: response },
+          ->(response) { MqttPublishJob.perform_later(@device.id, response); render json: response },
           ->(error)    { render json: { error: error }, status: :service_unavailable }
         )
       end
