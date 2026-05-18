@@ -63,7 +63,12 @@ module Cli
       tmp = Tempfile.new([ "mikhael_voice", ".wav" ])
       tmp.close
       path = tmp.path
-      pid = Process.spawn(*builder.call(path), out: File::NULL, err: File::NULL)
+      # IMPORTANTE: `in: File::NULL` desconecta el stdin del recorder. Sin
+      # esto sox/rec hereda el TTY del CLI y "se traga" el Enter que el
+      # usuario aprieta para detener la grabación — el caller hace $stdin.gets
+      # y nunca recibe nada porque el char fue al recorder. Con stdin nulo,
+      # sox graba del default audio device (mic) y el TTY queda libre.
+      pid = Process.spawn(*builder.call(path), in: File::NULL, out: File::NULL, err: File::NULL)
 
       if block_given?
         yield pid
