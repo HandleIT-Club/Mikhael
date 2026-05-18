@@ -1057,9 +1057,8 @@ class Agent
 
     puts C.dim("  ⏳ Transcribiendo...")
     client = Cli::TranscribeClient.new(
-      url:             RAILS_URL,
-      conversation_id: @conversation["id"],
-      api_token:       RailsClient.api_token
+      url:       RAILS_URL,
+      api_token: RailsClient.api_token
     )
     text = client.transcribe(path)
     puts C.green("  📝 #{text}")

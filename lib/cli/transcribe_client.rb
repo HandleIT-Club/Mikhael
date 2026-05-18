@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Nicolás S. Navarro
 # Licensed under AGPL-3.0 — https://www.gnu.org/licenses/agpl-3.0.html
 
-# Cliente HTTP minimalista para mandar el audio grabado al endpoint web
-# /conversations/:id/messages/transcribe (que llama a Groq Whisper).
+# Cliente HTTP minimalista para mandar el audio grabado al endpoint API
+# /api/v1/transcription (que llama a Groq Whisper).
 #
 # Se usa multipart/form-data manual para no depender de gemas extra (el CLI
 # corre fuera del bundler de Rails y queremos mantenerlo liviano).
@@ -16,10 +16,11 @@ module Cli
   class TranscribeClient
     TranscribeError = Class.new(StandardError)
 
-    def initialize(url:, conversation_id:, api_token:)
-      @url             = url
-      @conversation_id = conversation_id
-      @token           = api_token
+    # `conversation_id` se acepta por compatibilidad histórica pero ya no
+    # se usa — el endpoint API es independiente de la conversación.
+    def initialize(url:, api_token:, conversation_id: nil)
+      @url   = url
+      @token = api_token
     end
 
     # path: archivo .wav/.ogg/.mp3 local con el audio.
@@ -30,7 +31,12 @@ module Cli
       boundary = "----MikhaelCLI#{SecureRandom.hex(8)}"
       body     = build_multipart(path, boundary)
 
-      uri = URI("#{@url}/conversations/#{@conversation_id}/messages/transcribe")
+      # API endpoint con Bearer auth (sin CSRF). Antes apuntábamos al
+      # endpoint WEB /conversations/:id/messages/transcribe que protege con
+      # CSRF token: el CLI manda sólo Bearer, Rails devolvía 422 +
+      # HTML por InvalidAuthenticityToken, mi JSON.parse fallaba y el user
+      # veía "audio rechazado: rechazado".
+      uri = URI("#{@url}/api/v1/transcription")
       req = Net::HTTP::Post.new(uri)
       req["Authorization"] = "Bearer #{@token}"
       req["Content-Type"]  = "multipart/form-data; boundary=#{boundary}"
@@ -43,8 +49,10 @@ module Cli
         text = (JSON.parse(res.body)["text"] rescue nil).to_s.strip
         raise TranscribeError, "transcripción vacía" if text.empty?
         text
+      when 401
+        raise TranscribeError, "token inválido (401)"
       when 422
-        reason = JSON.parse(res.body)["error"] rescue "rechazado"
+        reason = (JSON.parse(res.body)["error"] rescue nil) || res.body.to_s[0, 100]
         raise TranscribeError, "audio rechazado: #{reason}"
       when 429
         raise TranscribeError, "Whisper alcanzó el límite diario. Probá más tarde."

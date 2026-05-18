@@ -47,6 +47,7 @@ Rails.application.routes.draw do
       end
       resource :action,    only: %i[create]
       resource :heartbeat, only: %i[create]
+      resource :transcription, only: %i[create]
       resources :notifications, only: %i[index]
     end
   end
