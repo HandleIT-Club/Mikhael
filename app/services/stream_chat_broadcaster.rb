@@ -22,6 +22,7 @@ class StreamChatBroadcaster
     @sse          = sse
     @conversation = conversation
     @buffer       = +""
+    @last_sent    = +""
   end
 
   # User messages no se reenvían (el user ya los tipeó en su CLI).
@@ -40,26 +41,53 @@ class StreamChatBroadcaster
   # SSE no tiene "placeholder visual"; el cliente sabe que está esperando.
   def show_streaming_placeholder
     @buffer.clear
+    @last_sent.clear
   end
 
-  # Cada chunk acumula en buffer y se emite como evento. El llamador pasa
-  # el buffer completo acumulado (no el delta), igual que ChatBroadcaster.
+  # ProcessUserMessage llama stream_chunk con el BUFFER ACUMULADO (no el
+  # delta) porque Turbo update_to reemplaza el innerHTML — el web no
+  # necesita delta. En SSE el cliente hace `print chunk` por evento, así
+  # que mandarle el buffer acumulado se renderiza duplicado. Acá calculamos
+  # el delta local.
+  #
+  # Además: si el AI está streameando JSON crudo de un tool call
+  # (empieza con "{"), NO lo emitimos token-a-token — el CLI no puede
+  # re-renderizar lo ya impreso. Esperamos a replace_streaming_placeholder
+  # con el contenido final ya procesado por ToolCallExecutor.
   def stream_chunk(text)
-    delta = text.to_s
-    return if delta.empty?
-    @buffer = delta
+    @buffer = text.to_s
+    return if streaming_tool_json?
+
+    delta = @buffer.start_with?(@last_sent) ? @buffer[@last_sent.length..] : @buffer
+    return if delta.to_s.empty?
+    @last_sent = @buffer
     @sse.write({ chunk: delta }.to_json)
   end
 
-  # Final del turn AI: emitimos `done` con el modelo final (que puede haber
-  # cambiado por fallback del dispatcher).
+  # Final del turn AI. Si no emitimos NADA durante el streaming (porque
+  # era tool JSON y lo suprimimos), mandamos el contenido final completo
+  # como un único chunk. Si streameamos parcial y ToolCallExecutor cambió
+  # el final, mandamos el delta restante (o el reemplazo completo si
+  # difiere demasiado).
   def replace_streaming_placeholder(message)
+    final_content = message&.content.to_s
+    if @last_sent.empty? && final_content.present?
+      @sse.write({ chunk: final_content }.to_json)
+    elsif final_content.present? && final_content != @last_sent
+      @sse.write({ replace: final_content }.to_json)
+    end
     @sse.write({
       done:     true,
       model:    message&.model_id || @conversation.model_id,
       provider: message&.provider || @conversation.provider,
-      content:  message&.content
+      content:  final_content
     }.to_json)
+  end
+
+  private
+
+  def streaming_tool_json?
+    @buffer.lstrip.start_with?("{")
   end
 
   # Abort: el AI falló o algo. El controller emitirá el error específico,

@@ -126,4 +126,30 @@ RSpec.describe "Paridad de comportamiento entre surfaces" do
       end
     end
   end
+
+  describe "fallback reminder_intent: AI se rinde y responde texto, NO el tool" do
+    # El AI a veces responde chat text en lugar del tool JSON ("¡Claro! Te
+    # recordaré en 1 minuto..."). ToolCallExecutor tiene una red de
+    # seguridad: si el user_message matchea REMINDER_INTENT_RE, creamos
+    # el Reminder igual desde el texto del user.
+    let(:ai_response) do
+      AiResponse.new(
+        content:  "¡Claro! Te recordaré en 1 minuto para testear Mikhael.",
+        model:    "m",
+        provider: "groq"
+      )
+    end
+
+    %i[web telegram cli].each do |surface|
+      it "en #{surface}: crea el Reminder desde el user_message (red de seguridad)" do
+        expect {
+          run_for(surface, "Recuerdame en 1 minuto testear mikhael")
+        }.to change(Reminder, :count).by(1)
+
+        last = Reminder.last
+        expect(last.user_id).to eq(user.id)
+        expect(last.scheduled_for).to be_within(5.seconds).of(1.minute.from_now)
+      end
+    end
+  end
 end

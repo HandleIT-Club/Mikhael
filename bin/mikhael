@@ -1106,12 +1106,23 @@ class Agent
               print data["chunk"]
               $stdout.flush
               full_response << data["chunk"]
+            elsif data["replace"]
+              # ToolCallExecutor sobrescribió el output del AI (ej:
+              # "⏰ Recordatorio #5 programado..."). El AI ya streameó
+              # múltiples líneas; no podemos "limpiar" todo limpiamente
+              # en una terminal. Lo dejamos marcado en línea nueva para
+              # que el user vea claramente que ESE es el reply real.
+              puts
+              puts
+              puts C.gold("  ↪ #{data['replace']}")
+              full_response.replace(data["replace"])
+              $stdout.flush
             elsif data["error"]
               puts
               puts C.red("Error: #{data['error']}")
               return
             elsif data["done"]
-              if data["model"] && data["model"] != @conversation["model_id"]
+              if data["model"] && data["model"] != @conversation["model_id"] && data["provider"] != "rails"
                 puts
                 puts C.yellow("  ↪ Modelo cambiado automáticamente a #{data['model']}")
                 @conversation["model_id"] = data["model"]
