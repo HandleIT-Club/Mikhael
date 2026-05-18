@@ -61,4 +61,22 @@ RSpec.describe Ai::ModelRegistry do
       expect(described_class.tier_of("llama3.2:3b")).to be_nil
     end
   end
+
+  describe ".supports_tools?" do
+    it "true para modelos de providers cloud (function calling nativo OpenAI-compatible)" do
+      expect(described_class.supports_tools?("llama-3.3-70b-versatile")).to be true
+      expect(described_class.supports_tools?("cerebras/llama-3.3-70b")).to be true
+      expect(described_class.supports_tools?("sambanova/Meta-Llama-3.3-70B-Instruct")).to be true
+    end
+
+    it "false para Ollama (RubyLLM v1.15 no expone tools)" do
+      allow(OllamaModels).to receive(:installed).and_return([ "llama3.2:3b" ])
+      described_class.reset!
+      expect(described_class.supports_tools?("llama3.2:3b")).to be false
+    end
+
+    it "false para modelos desconocidos" do
+      expect(described_class.supports_tools?("inexistente")).to be false
+    end
+  end
 end

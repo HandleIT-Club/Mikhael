@@ -4,12 +4,15 @@
 require_relative "ruby_llm_client"
 require_relative "cerebras_client"
 require_relative "sambanova_client"
+require_relative "groq_client"
 
 module Ai
   class Dispatcher
     BUILDERS = {
       "ollama"    => -> { RubyLlmClient.new(llm_provider: :ollama, our_provider: "ollama", unavailable_failure: :ollama_unavailable) },
-      "groq"      => -> { RubyLlmClient.new(llm_provider: :openai, our_provider: "groq") },
+      # v3.1: Groq sale de RubyLLM para poder exponer `tools:` al modelo.
+      # GroqClient hereda de OpenAiCompatibleClient y soporta function calling.
+      "groq"      => -> { GroqClient.new },
       "cerebras"  => -> { CerebrasClient.new },
       "sambanova" => -> { SambaNovaClient.new }
     }.freeze

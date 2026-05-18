@@ -6,8 +6,10 @@ RSpec.describe Ai::Dispatcher do
       expect(described_class.for("ollama")).to be_a(Ai::RubyLlmClient)
     end
 
-    it "devuelve un RubyLlmClient para groq" do
-      expect(described_class.for("groq")).to be_a(Ai::RubyLlmClient)
+    # v3.1: Groq sale de RubyLLM para exponer `tools:` al modelo (function calling).
+    # Ahora pasa por GroqClient (subclass de OpenAiCompatibleClient).
+    it "devuelve un GroqClient para groq" do
+      expect(described_class.for("groq")).to be_a(Ai::GroqClient)
     end
 
     it "devuelve un CerebrasClient para cerebras" do
