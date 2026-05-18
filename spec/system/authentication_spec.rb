@@ -57,8 +57,13 @@ RSpec.describe "Authentication", type: :system do
       sign_in_through_form(alice)
       visit conversation_path(bobs_conv)
 
-      # ActiveRecord::RecordNotFound se maneja como 404 en dev/test
-      expect(page).to have_content(/no encontrado|not found|404/i).or have_no_content("Mikhael")
+      # ActiveRecord::RecordNotFound levantado por set_conversation. En test
+      # con consider_all_requests_local=true Rails muestra la debug page,
+      # en prod muestra la 404 estándar. En ambos casos la VISTA de la
+      # conversation NO se renderiza — verificamos ausencia del #messages
+      # (selector único de la app, no del path del filesystem).
+      expect(page).to have_no_selector("#messages")
+      expect(page).to have_no_selector("#conversation-title")
     end
   end
 end
