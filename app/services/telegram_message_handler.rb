@@ -25,25 +25,35 @@ class TelegramMessageHandler
     return unless @user # defensa: el caller debería haber filtrado
 
     Current.user = @user
-
     stripped     = text.to_s.strip
-    conversation = existing_telegram_conversation
-    router       = CommandRouter.new(stripped, user: @user, conversation: conversation)
 
-    if router.reset_command?
+    # `/reset` es surface-específico de Telegram (la conv vive con title
+    # "Telegram"; borrarla y rearmarla es exclusivo de acá). Por eso queda
+    # fuera del flow general de ProcessUserMessage.
+    if CommandRouter.new(stripped, user: @user, conversation: existing_telegram_conversation).reset_command?
       reset_conversation
       return send_message("✅ Conversación reiniciada.")
     end
 
-    if (cmd = router.handle)
-      return send_message(cmd.reply)
-    end
+    # Todo el resto del flow (CommandRouter, MessageIntentRouter, AI con
+    # streaming buffered, ToolCallExecutor, memory, title) lo maneja
+    # ProcessUserMessage. El TelegramChatBroadcaster traduce los eventos
+    # a TelegramClient.send_message.
+    conv = find_or_create_conversation
+    return send_message("❌ No hay modelos disponibles.") unless conv
 
-    if (intent = MessageIntentRouter.intercept(stripped))
-      return send_message(intent.reply)
-    end
+    broadcaster = TelegramChatBroadcaster.new(chat_id: @chat_id)
+    result      = ProcessUserMessage.new(
+      conversation: conv,
+      user:         @user,
+      broadcaster:  broadcaster,
+      surface:      :telegram
+    ).call(stripped)
 
-    handle_chat(stripped)
+    result.either(
+      ->(_outcome) { nil }, # broadcaster ya entregó la respuesta
+      ->(error)    { send_message("❌ Error: #{error}") unless error == :invalid_input }
+    )
   ensure
     Current.user = nil
   end
@@ -52,36 +62,6 @@ class TelegramMessageHandler
 
   def send_message(text)
     TelegramClient.send_message(text, chat_id: @chat_id)
-  end
-
-  def handle_chat(text)
-    conversation = find_or_create_conversation
-    return send_message("❌ No hay modelos disponibles.") unless conversation
-
-    context = AssistantContext.for(:telegram)
-    result  = CreateMessage.new.call(
-      conversation:  conversation,
-      content:       text,
-      system_prompt: context.build,
-      primer:        context.primer
-    )
-
-    result.either(
-      ->(response) { handle_ai_response(response, text) },
-      ->(error)    { send_message("❌ Error: #{error}") }
-    )
-  end
-
-  def handle_ai_response(ai_response, user_message)
-    executor = ToolCallExecutor.new(user_message: user_message, user: @user, surface: :telegram)
-    result   = executor.call(ai_response.content)
-
-    # result == nil   → no era tool call, mostramos la respuesta cruda del AI
-    # result.silenced? → dedup silencioso, NO mandamos nada (el primer turno ya respondió)
-    # caso normal     → mandamos el reply formateado del tool
-    return send_message(ai_response.content) if result.nil?
-    return if result.silenced?
-    send_message(result.reply) if result.reply.present?
   end
 
   def reset_conversation

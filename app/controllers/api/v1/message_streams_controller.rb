@@ -34,42 +34,26 @@ module Api
 
         sse = SSE.new(response.stream, retry: 300, event: "message")
 
-        # Persistimos el user message acá para que los routers determinísticos
-        # (CommandRouter / MessageIntentRouter) puedan responder sin llamar a
-        # CreateMessage. Antes CreateMessage hacía esto internamente y el
-        # CLI nunca tocaba los routers — el AI alucinaba "no sé qué hora
-        # es" aunque el system prompt tuviera la hora. Web sí los chequea
-        # vía ProcessUserMessage; ahora el CLI también.
-        user_msg = @conversation.messages.create!(role: "user", content: content)
+        # El CLI delega TODO el flow a ProcessUserMessage — mismo orden que
+        # el web (CommandRouter → MessageIntentRouter → AI → ToolCallExecutor).
+        # El broadcaster traduce cada señal a eventos SSE consumibles desde
+        # bin/mikhael. Así el CLI hereda gratis cualquier robustez nueva que
+        # se agregue al flow.
+        broadcaster = StreamChatBroadcaster.new(sse, conversation: @conversation)
+        result      = ProcessUserMessage.new(
+          conversation: @conversation,
+          user:         Current.user,
+          broadcaster:  broadcaster,
+          surface:      :cli
+        ).call(content)
 
-        # 1) Slash commands (/dispositivos, /zona ...)
-        if (cmd = CommandRouter.handle(content, user: Current.user, conversation: @conversation))
-          write_deterministic(sse, cmd.reply)
-          return
-        end
-
-        # 2) Intent router (qué hora es, cómo están los devices, ...)
-        if (intent = MessageIntentRouter.intercept(content))
-          write_deterministic(sse, intent.reply, persist: intent.assistant_persist)
-          return
-        end
-
-        # 3) AI streaming. Pasamos system_prompt explícito de la surface :cli
-        # (igual que ProcessUserMessage en web), así el AI tiene dynamic_prompt
-        # con hora y reglas anti-alucinación.
-        context = AssistantContext.for(:cli)
-        result  = CreateMessage.new.call(
-          conversation:  @conversation,
-          content:       content,
-          user_message:  user_msg,
-          system_prompt: context.build,
-          primer:        context.primer,
-          on_chunk:      ->(chunk) { sse.write({ chunk: chunk }.to_json) }
-        )
-
+        # ProcessUserMessage devuelve Failure solo en condiciones excepcionales
+        # (invalid_input ya lo cubrimos arriba; ai_error si todos los providers
+        # fallaron). El broadcaster ya emitió los eventos apropiados;
+        # acá garantizamos un cierre limpio del stream.
         result.either(
-          ->(ai_response) { sse.write({ done: true, model: ai_response.model, provider: ai_response.provider }.to_json) },
-          ->(error)       { sse.write({ error: error.to_s }.to_json) }
+          ->(_outcome) { nil },
+          ->(error)    { sse.write({ error: error.to_s }.to_json) }
         )
       rescue ActionController::Live::ClientDisconnected
         # El cliente cerró la conexión — normal, no es un error.
@@ -79,14 +63,6 @@ module Api
       end
 
       private
-
-      # Persiste el assistant reply y lo manda como un único SSE chunk + done.
-      # Para flujos determinísticos sin AI (router de intents, slash commands).
-      def write_deterministic(sse, reply, persist: nil)
-        @conversation.messages.create!(role: "assistant", content: persist || reply)
-        sse.write({ chunk: reply }.to_json)
-        sse.write({ done: true, model: @conversation.model_id, provider: "rails" }.to_json)
-      end
 
       def set_conversation
         @conversation = Current.user.conversations.find(params[:conversation_id])

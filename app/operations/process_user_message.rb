@@ -24,10 +24,16 @@ class ProcessUserMessage
 
   TITLE_TRIGGER_COUNT = 2  # generamos título al segundo turno
 
-  def initialize(conversation:, user:, broadcaster: NullChatBroadcaster.new)
+  # `surface` controla:
+  #   - El AssistantContext que se inyecta (concision_rule por surface).
+  #   - El surface que recibe ToolCallExecutor (afecta el formato del reply).
+  # Antes estaba hardcodeado en :web, lo cual rompía la paridad con
+  # CLI/Telegram cuando ambos también delegaban a esta operation.
+  def initialize(conversation:, user:, broadcaster: NullChatBroadcaster.new, surface: :web)
     @conversation = conversation
     @user         = user
     @broadcaster  = broadcaster
+    @surface      = surface
   end
 
   def call(content)
@@ -75,7 +81,7 @@ class ProcessUserMessage
     original_model = @conversation.model_id
 
     buffer  = +""
-    context = AssistantContext.for(:web)
+    context = AssistantContext.for(@surface)
     result  = CreateMessage.new.call(
       conversation:  @conversation,
       content:       content,
@@ -95,7 +101,7 @@ class ProcessUserMessage
 
   def finalize_ai_turn(ai_response, user_content, original_model)
     assistant_msg = @conversation.messages.where(role: "assistant").last
-    tool_result   = ToolCallExecutor.new(user_message: user_content, user: @user, surface: :web).call(ai_response.content)
+    tool_result   = ToolCallExecutor.new(user_message: user_content, user: @user, surface: @surface).call(ai_response.content)
 
     if tool_result&.silenced?
       # Dedup silencioso: borramos el assistant message (que contenía el JSON
@@ -127,7 +133,10 @@ class ProcessUserMessage
   end
 
   # Genera un título a partir del primer prompt del user al segundo turno.
+  # Excluye conversations hidden — las de Telegram tienen título fijo
+  # "Telegram" y el reset del handler depende de eso para localizarlas.
   def maybe_update_title
+    return if @conversation.hidden?
     return unless @conversation.chat_messages.count == TITLE_TRIGGER_COUNT
 
     first = @conversation.chat_messages.first.content.to_s.strip
