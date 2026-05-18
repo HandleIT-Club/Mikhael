@@ -98,15 +98,18 @@ class ProcessUserMessage
     original_model = @conversation.model_id
 
     context       = AssistantContext.for(@surface)
-    system_prompt = context.build(memories: relevant_memories)
     primer        = context.primer
 
     # Decisión clave: ¿este modelo soporta function calling nativo?
-    # Si sí: loop multi-turn con tools schema en el request body.
+    # Si sí: loop multi-turn con tools schema en el request body. El system
+    # prompt NO describe los tools (van por `tools:`).
     # Si no: single-turn legacy con ToolCallExecutor parseando JSON crudo.
+    # El system prompt SÍ describe los tools (modelo necesita esa guía).
     if Ai::ModelRegistry.supports_tools?(@conversation.model_id)
+      system_prompt = context.build(memories: relevant_memories)
       run_tool_loop(content, user_message, system_prompt, primer, original_model)
     else
+      system_prompt = context.build(memories: relevant_memories, legacy_tools: true)
       run_legacy_ai_turn(content, user_message, system_prompt, primer, original_model)
     end
   end

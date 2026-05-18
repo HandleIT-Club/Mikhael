@@ -35,8 +35,8 @@ class TelegramMessageHandler
       return send_message("✅ Conversación reiniciada.")
     end
 
-    # Todo el resto del flow (CommandRouter, MessageIntentRouter, AI con
-    # streaming buffered, ToolCallExecutor, memory, title) lo maneja
+    # Todo el resto del flow (CommandRouter, MessageIntentRouter, Tools::Preempt,
+    # AI con function calling nativo + multi-turn loop, memory, title) lo maneja
     # ProcessUserMessage. El TelegramChatBroadcaster traduce los eventos
     # a TelegramClient.send_message.
     conv = find_or_create_conversation

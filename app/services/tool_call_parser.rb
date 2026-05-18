@@ -1,6 +1,10 @@
 # Mikhael — Personal AI Assistant
 # Copyright (C) 2026 Nicolás S. Navarro
 # Licensed under AGPL-3.0 — https://www.gnu.org/licenses/agpl-3.0.html
+
+# DEPRECADO en v3.1 — solo se usa desde el path legacy ToolCallExecutor para
+# modelos sin function calling nativo (Ollama). Cuando migremos Ollama a
+# OpenAiCompatibleClient o ruby_llm gem exponga tools, este archivo se borra.
 class ToolCallParser
   def self.parse(text)
     cleaned = text.to_s.strip.gsub(/\A```(?:json)?\s*|\s*```\z/m, "")

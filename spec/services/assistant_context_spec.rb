@@ -14,16 +14,23 @@ RSpec.describe AssistantContext do
     end
   end
 
-  describe "#build" do
-    it "incluye reglas críticas: no inventar estado, no inventar ejecución de acciones" do
+  describe "#build (v3.1: por default sin instrucciones de tools — function calling nativo)" do
+    it "incluye reglas críticas anti-alucinación" do
       prompt = described_class.for(:web).build
       expect(prompt).to include("NUNCA inventes el estado")
       expect(prompt).to include("NUNCA simules ejecutar acciones")
-      expect(prompt).to include("NUNCA simules programar recordatorios")
     end
 
-    it "incluye los dos tools disponibles (call_device y create_reminder)" do
+    it "NO incluye descripciones JSON de tools cuando legacy_tools=false (default)" do
       prompt = described_class.for(:web).build
+      expect(prompt).not_to include('"tool":"call_device"')
+      expect(prompt).not_to include('"tool":"create_reminder"')
+      expect(prompt).not_to include("HERRAMIENTAS DISPONIBLES")
+    end
+
+    it "INCLUYE descripciones JSON de tools cuando legacy_tools=true (path Ollama)" do
+      prompt = described_class.for(:web).build(legacy_tools: true)
+      expect(prompt).to include("HERRAMIENTAS DISPONIBLES")
       expect(prompt).to include('"tool":"call_device"').and include('"tool":"create_reminder"')
     end
 
