@@ -653,6 +653,7 @@ class Agent
 
   def check_server
     ensure_ollama_running
+    ensure_mosquitto_running
     ensure_rails_running
     ensure_jobs_running
     puts C.green("✓ Servidor conectado — #{RAILS_URL}")
@@ -722,6 +723,37 @@ class Agent
     wait_for("Ollama", "localhost", 11434)
   end
 
+  # Mosquitto es dependencia obligatoria. Si ya está corriendo (típicamente
+  # porque el user tiene `bin/dev` aparte que lo arranca vía Procfile.dev),
+  # no lanzamos otro — chocaría con el puerto 1883. Si no, lo arrancamos
+  # con la config dev y lo apagamos al salir.
+  def ensure_mosquitto_running
+    if port_open?("localhost", 1883)
+      puts C.dim("  Mosquitto: ya en ejecución (compartido con bin/dev).")
+      return
+    end
+
+    unless system("command -v mosquitto > /dev/null 2>&1")
+      puts C.red("✗ Mosquitto no está instalado.")
+      puts C.yellow("  Instalalo: brew install mosquitto  (o apt install mosquitto en Linux)")
+      puts C.yellow("  Mikhael lo necesita para empujar comandos a los devices.")
+      exit 1
+    end
+
+    config_path = File.join(RAILS_PROJECT, "config/mosquitto/mosquitto.dev.conf")
+    unless File.exist?(config_path)
+      puts C.red("✗ Falta config/mosquitto/mosquitto.dev.conf — corré 'bin/setup' una vez para generar la credencial admin.")
+      exit 1
+    end
+
+    puts C.cyan("⚡ Iniciando Mosquitto...")
+    @mosquitto_pid = Process.spawn(
+      "mosquitto", "-c", config_path,
+      chdir: RAILS_PROJECT, out: "/dev/null", err: "/dev/null", pgroup: 0
+    )
+    wait_for("Mosquitto", "localhost", 1883)
+  end
+
   def ensure_rails_running
     uri = URI(RAILS_URL)
     if port_open?(uri.host, uri.port)
@@ -781,6 +813,11 @@ class Agent
       puts C.cyan("  Cerrando Ollama...")
       Process.kill("-TERM", -@ollama_pid) rescue nil
       Process.wait(@ollama_pid) rescue nil
+    end
+    if @mosquitto_pid
+      puts C.cyan("  Cerrando Mosquitto...")
+      Process.kill("-TERM", -@mosquitto_pid) rescue nil
+      Process.wait(@mosquitto_pid) rescue nil
     end
   end
 
