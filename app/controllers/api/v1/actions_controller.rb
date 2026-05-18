@@ -4,6 +4,8 @@
 module Api
   module V1
     class ActionsController < BaseController
+      include IdempotentRequest
+
       # Este endpoint NO usa user API token — usa el Device token (los devices
       # ESP32 no son users, son hardware con su propio Bearer token).
       skip_before_action :authenticate_user_via_api_token!
@@ -25,13 +27,18 @@ module Api
         context = params[:context].to_s.strip
         return render json: { error: "context es requerido" }, status: :unprocessable_entity if context.blank?
 
-        @device.touch_last_seen!
-        result = DispatchAction.new.call(device: @device, context: context)
+        with_idempotency(owner: @device) do
+          @device.touch_last_seen!
+          result = DispatchAction.new.call(device: @device, context: context)
 
-        result.either(
-          ->(response) { notify_telegram(@device, response); render json: response, status: :ok },
-          ->(error)    { render json: { error: error }, status: error_status(error) }
-        )
+          result.either(
+            ->(response) {
+              notify_telegram(@device, response)
+              { status: :ok, body: response }
+            },
+            ->(error)    { { status: error_status(error), body: { error: error } } }
+          )
+        end
       end
 
       private

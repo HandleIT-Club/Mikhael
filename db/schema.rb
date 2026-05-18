@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_05_16_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_05_18_011634) do
   create_table "conversations", force: :cascade do |t|
     t.datetime "context_cutoff_at"
     t.datetime "created_at", null: false
@@ -36,6 +36,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_16_140000) do
     t.datetime "updated_at", null: false
     t.index ["device_id"], name: "index_devices_on_device_id", unique: true
     t.index ["token"], name: "index_devices_on_token", unique: true
+  end
+
+  create_table "idempotency_records", force: :cascade do |t|
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.string "key", null: false
+    t.integer "owner_id", null: false
+    t.string "owner_type", null: false
+    t.string "request_hash", null: false
+    t.text "response_body"
+    t.integer "response_status"
+    t.datetime "updated_at", null: false
+    t.index ["completed_at"], name: "index_idempotency_records_on_completed_at"
+    t.index ["owner_type", "owner_id", "key"], name: "index_idempotency_records_on_owner_and_key", unique: true
+    t.index ["owner_type", "owner_id"], name: "index_idempotency_records_on_owner"
   end
 
   create_table "memories", force: :cascade do |t|

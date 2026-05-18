@@ -4,6 +4,8 @@
 module Api
   module V1
     class MessagesController < BaseController
+      include IdempotentRequest
+
       rate_limit to:     ENV.fetch("RATE_LIMIT_MESSAGES_PER_MIN", "30").to_i,
                  within: 1.minute,
                  by:     -> { Current.user&.id ? "u:#{Current.user.id}" : "ip:#{request.remote_ip}" },
@@ -14,15 +16,17 @@ module Api
       before_action :set_conversation
 
       def create
-        result = CreateMessage.new.call(
-          conversation: @conversation,
-          content:      params.dig(:message, :content).to_s
-        )
+        with_idempotency(owner: Current.user) do
+          result = CreateMessage.new.call(
+            conversation: @conversation,
+            content:      params.dig(:message, :content).to_s
+          )
 
-        result.either(
-          ->(ai_response) { render json: { content: ai_response.content, model: ai_response.model, provider: ai_response.provider }, status: :created },
-          ->(error)       { render_error(error, status: error_status(error)) }
-        )
+          result.either(
+            ->(ai_response) { { status: :created, body: { content: ai_response.content, model: ai_response.model, provider: ai_response.provider } } },
+            ->(error)       { { status: error_status(error), body: { error: error } } }
+          )
+        end
       end
 
       private

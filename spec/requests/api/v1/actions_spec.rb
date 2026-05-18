@@ -78,5 +78,31 @@ RSpec.describe "Api::V1::Actions", type: :request do
         expect(response).to have_http_status(:unprocessable_entity)
       end
     end
+
+    context "Idempotency-Key" do
+      let(:idem_headers) { headers.merge(auth).merge("Idempotency-Key" => "device-cmd-42") }
+
+      it "no re-ejecuta DispatchAction si el device reintenta con la misma key" do
+        post "/api/v1/action", params: { context: "humedad: 20%" }.to_json, headers: idem_headers
+        first = JSON.parse(response.body)
+        expect(mock_client).to have_received(:chat).once
+
+        post "/api/v1/action", params: { context: "humedad: 20%" }.to_json, headers: idem_headers
+        second = JSON.parse(response.body)
+
+        expect(second).to eq(first)
+        expect(mock_client).to have_received(:chat).once # NO se duplica
+      end
+
+      it "scopa el key por device — dos devices con el mismo key son independientes" do
+        other_device = create(:device, token: "other-token")
+        post "/api/v1/action", params: { context: "humedad: 20%" }.to_json, headers: idem_headers
+        post "/api/v1/action",
+             params: { context: "humedad: 20%" }.to_json,
+             headers: headers.merge("Authorization" => "Bearer #{other_device.token}", "Idempotency-Key" => "device-cmd-42")
+        expect(response).to have_http_status(:ok)
+        expect(mock_client).to have_received(:chat).twice
+      end
+    end
   end
 end

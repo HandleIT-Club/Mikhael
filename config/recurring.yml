@@ -15,6 +15,10 @@ default: &default
     class: TelegramPollJob
     schedule: every 2 seconds
 
+  cleanup_idempotency_records:
+    class: CleanupIdempotencyRecordsJob
+    schedule: every hour at minute 37
+
 development:
   <<: *default
 
