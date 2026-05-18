@@ -68,6 +68,9 @@ jobs:
     env:
       RAILS_ENV: test
       MQTT_URL: mqtt://localhost:1883
+      # Chrome cold-start en runners puede tardar >10s. Defense in depth
+      # frente al re-register de :cuprite que hace Rails 8.
+      FERRUM_PROCESS_TIMEOUT: "60"
 
     steps:
       - name: Checkout code
