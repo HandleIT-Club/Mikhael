@@ -25,6 +25,7 @@ class User < ApplicationRecord
   has_many :reminders,     dependent: :destroy
   has_many :settings,      dependent: :destroy
   has_many :memories,      dependent: :destroy
+  has_many :notifications, dependent: :destroy
 
   validates :email,    presence: true, uniqueness: { case_sensitive: false },
                        format: { with: URI::MailTo::EMAIL_REGEXP }

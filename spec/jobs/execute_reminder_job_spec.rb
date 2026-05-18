@@ -37,24 +37,41 @@ RSpec.describe ExecuteReminderJob do
       end
     end
 
-    context "cuando el user del reminder no tiene telegram_chat_id" do
+    context "cuando el user del reminder no tiene telegram_chat_id (solo CLI)" do
       let(:user_no_tg) { create(:user) } # sin :with_telegram
-      let(:reminder)   { create(:reminder, :past, user: user_no_tg) }
+      let(:reminder)   { create(:reminder, :past, user: user_no_tg, message: "Cerrar la puerta") }
 
-      it "no manda mensaje pero marca executed_at" do
+      it "marca executed_at" do
         described_class.perform_now(reminder.id)
-        expect(TelegramClient).not_to have_received(:send_message)
         expect(reminder.reload.executed_at).to be_present
+      end
+
+      it "NO manda Telegram (bug viejo: silenciaba al user CLI)" do
+        perform_enqueued_jobs { described_class.perform_now(reminder.id) }
+        expect(TelegramClient).not_to have_received(:send_message)
+      end
+
+      it "persiste una Notification para que el CLI pueda recibirla via polling" do
+        expect { described_class.perform_now(reminder.id) }
+          .to change { user_no_tg.notifications.count }.by(1)
+        notif = user_no_tg.notifications.last
+        expect(notif.kind).to eq("reminder_notify")
+        expect(notif.payload).to include("message" => "Cerrar la puerta")
       end
     end
 
-    context "kind=notify" do
+    context "kind=notify (user con Telegram)" do
       let(:reminder) { create(:reminder, :past, user: user, message: "Revisar el riego") }
 
-      it "manda el mensaje al chat_id del user" do
-        described_class.perform_now(reminder.id)
-        expect(TelegramClient).to have_received(:send_message)
-          .with(/Revisar el riego/, chat_id: user.telegram_chat_id)
+      it "encola TelegramNotifierJob con el mensaje" do
+        expect { described_class.perform_now(reminder.id) }
+          .to have_enqueued_job(TelegramNotifierJob)
+                .with(chat_id: user.telegram_chat_id, text: /Revisar el riego/)
+      end
+
+      it "también persiste Notification (multi-surface)" do
+        expect { described_class.perform_now(reminder.id) }
+          .to change { user.notifications.count }.by(1)
       end
 
       it "marca executed_at" do
@@ -76,17 +93,21 @@ RSpec.describe ExecuteReminderJob do
         allow(mock_client).to receive(:chat).and_return(Dry::Monads::Success(ai_response))
       end
 
-      it "llama DispatchAction y manda resultado al chat del user" do
-        described_class.perform_now(reminder.id)
-        expect(TelegramClient).to have_received(:send_message)
-          .with(/read/, chat_id: user.telegram_chat_id)
+      it "encola TelegramNotifierJob con el resultado" do
+        expect { described_class.perform_now(reminder.id) }
+          .to have_enqueued_job(TelegramNotifierJob)
+                .with(chat_id: user.telegram_chat_id, text: /read/)
+      end
+
+      it "persiste Notification con payload device_response" do
+        expect { described_class.perform_now(reminder.id) }
+          .to change { user.notifications.count }.by(1)
+        notif = user.notifications.last
+        expect(notif.kind).to eq("reminder_device_response")
+        expect(notif.payload).to include("action" => "read")
       end
     end
 
-    # Antes el test usaba device_id=999_999 (inexistente). Con la FK
-    # on_delete: nullify, la DB rechaza un FK colgado. El escenario real es:
-    # el reminder se crea con un device válido, luego ese device se borra,
-    # y la FK deja device_id=NULL. El job debe manejarlo sin crashear.
     context "kind=query_device cuando el device fue borrado después" do
       let(:device)   { create(:device) }
       let(:reminder) { create(:reminder, :past, user: user, kind: "query_device", device: device, message: "x") }
@@ -101,10 +122,11 @@ RSpec.describe ExecuteReminderJob do
         expect(reminder.device_id).to be_nil
       end
 
-      it "no lanza error y manda mensaje de error" do
+      it "no lanza error y persiste Notification de error" do
         expect { described_class.perform_now(reminder.id) }.not_to raise_error
-        expect(TelegramClient).to have_received(:send_message)
-          .with(/no se encontró el dispositivo/i, chat_id: user.telegram_chat_id)
+        notif = user.notifications.last
+        expect(notif.kind).to eq("reminder_error")
+        expect(notif.payload).to include("error" => "device_not_found")
       end
     end
   end

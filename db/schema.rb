@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_05_18_013903) do
+ActiveRecord::Schema[8.1].define(version: 2026_05_18_014155) do
   create_table "conversations", force: :cascade do |t|
     t.datetime "context_cutoff_at"
     t.datetime "created_at", null: false
@@ -79,6 +79,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_18_013903) do
     t.index ["conversation_id"], name: "index_messages_on_conversation_id"
   end
 
+  create_table "notifications", force: :cascade do |t|
+    t.datetime "cli_delivered_at"
+    t.datetime "created_at", null: false
+    t.string "kind", null: false
+    t.text "payload", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id", null: false
+    t.index ["created_at"], name: "index_notifications_on_created_at"
+    t.index ["user_id", "cli_delivered_at"], name: "index_notifications_on_user_id_and_cli_delivered_at"
+    t.index ["user_id"], name: "index_notifications_on_user_id"
+  end
+
   create_table "pending_admin_notifications", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.datetime "delivered_at"
@@ -132,6 +144,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_18_013903) do
   add_foreign_key "memories", "conversations"
   add_foreign_key "memories", "users"
   add_foreign_key "messages", "conversations"
+  add_foreign_key "notifications", "users"
   add_foreign_key "pending_admin_notifications", "devices", on_delete: :nullify
   add_foreign_key "reminders", "devices", on_delete: :nullify
   add_foreign_key "reminders", "users"
