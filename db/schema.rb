@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_05_18_014155) do
+ActiveRecord::Schema[8.1].define(version: 2026_05_18_161127) do
   create_table "conversations", force: :cascade do |t|
     t.datetime "context_cutoff_at"
     t.datetime "created_at", null: false
@@ -127,6 +127,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_18_014155) do
     t.index ["user_id"], name: "index_settings_on_user_id"
   end
 
+  create_table "tool_call_logs", force: :cascade do |t|
+    t.text "args", null: false
+    t.integer "conversation_id"
+    t.datetime "created_at", null: false
+    t.text "error"
+    t.integer "latency_ms", default: 0, null: false
+    t.text "result"
+    t.string "tool_name", null: false
+    t.integer "user_id", null: false
+    t.index ["conversation_id"], name: "index_tool_call_logs_on_conversation_id"
+    t.index ["created_at"], name: "index_tool_call_logs_on_created_at"
+    t.index ["tool_name"], name: "index_tool_call_logs_on_tool_name"
+    t.index ["user_id"], name: "index_tool_call_logs_on_user_id"
+  end
+
   create_table "users", force: :cascade do |t|
     t.boolean "admin", default: false, null: false
     t.string "api_token_digest", null: false
@@ -149,4 +164,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_18_014155) do
   add_foreign_key "reminders", "devices", on_delete: :nullify
   add_foreign_key "reminders", "users"
   add_foreign_key "settings", "users"
+  add_foreign_key "tool_call_logs", "conversations"
+  add_foreign_key "tool_call_logs", "users"
 end
