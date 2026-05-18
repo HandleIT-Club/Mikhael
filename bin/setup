@@ -1,10 +1,75 @@
 #!/usr/bin/env ruby
 require "fileutils"
+require "securerandom"
 
 APP_ROOT = File.expand_path("..", __dir__)
 
 def system!(*args)
   system(*args, exception: true)
+end
+
+def which?(cmd)
+  ENV["PATH"].split(File::PATH_SEPARATOR).any? { |path| File.executable?(File.join(path, cmd)) }
+end
+
+def check_mosquitto!
+  return if which?("mosquitto") && which?("mosquitto_passwd")
+
+  warn "\n⚠️  Mosquitto no está instalado. Es una dependencia OBLIGATORIA de Mikhael."
+  warn "Instalalo según tu SO:"
+  warn "  macOS:        brew install mosquitto"
+  warn "  Debian/Ubuntu: sudo apt install mosquitto mosquitto-clients"
+  warn "  Fedora:       sudo dnf install mosquitto mosquitto-clients"
+  warn ""
+  abort
+end
+
+# Genera la credencial admin de Mikhael ↔ Mosquitto si no existe.
+# El usuario nunca toca esto — es el "Auth nivel 1" del plan.
+def ensure_mosquitto_admin_credential!
+  env_file = File.join(APP_ROOT, ".env")
+  env_content = File.exist?(env_file) ? File.read(env_file) : ""
+
+  if env_content =~ /^MQTT_PASSWORD=.+$/
+    puts "MQTT_PASSWORD ya configurado en .env — skip."
+  else
+    password = SecureRandom.hex(24)
+    File.open(env_file, "a") do |f|
+      f.puts unless env_content.empty? || env_content.end_with?("\n")
+      f.puts "# Credencial admin de Mikhael en Mosquitto (auto-generada por bin/setup)."
+      f.puts "MQTT_PASSWORD=#{password}"
+      f.puts "MQTT_URL=mqtt://mikhael:#{password}@localhost:1883"
+    end
+    puts "✓ MQTT_PASSWORD generada y guardada en .env."
+  end
+
+  # Genera passwd para dev local (broker corriendo con mosquitto.dev.conf).
+  passwd_dir  = File.join(APP_ROOT, "tmp/mosquitto")
+  passwd_file = File.join(passwd_dir, "passwd")
+  acl_file    = File.join(passwd_dir, "acl")
+  FileUtils.mkdir_p(File.join(passwd_dir, "data"))
+
+  mqtt_password = File.read(env_file)[/^MQTT_PASSWORD=(.+)$/, 1].to_s.strip
+  if mqtt_password.empty?
+    warn "MQTT_PASSWORD vacío en .env tras generación. Abortando."
+    abort
+  end
+
+  unless File.exist?(passwd_file)
+    # Crea archivo vacío, después mosquitto_passwd lo popula.
+    FileUtils.touch(passwd_file)
+    system!("mosquitto_passwd", "-b", passwd_file, "mikhael", mqtt_password)
+    puts "✓ Mosquitto passwd creado en #{passwd_file}."
+  end
+
+  unless File.exist?(acl_file)
+    File.write(acl_file, <<~ACL)
+      # Mikhael (admin) — control total
+      user mikhael
+      topic readwrite #
+    ACL
+    puts "✓ Mosquitto ACL creado en #{acl_file}."
+  end
 end
 
 FileUtils.chdir APP_ROOT do
@@ -15,10 +80,9 @@ FileUtils.chdir APP_ROOT do
   puts "== Installing dependencies =="
   system("bundle check") || system!("bundle install")
 
-  # puts "\n== Copying sample files =="
-  # unless File.exist?("config/database.yml")
-  #   FileUtils.cp "config/database.yml.sample", "config/database.yml"
-  # end
+  puts "\n== Checking Mosquitto =="
+  check_mosquitto!
+  ensure_mosquitto_admin_credential!
 
   puts "\n== Preparing database =="
   system! "bin/rails db:prepare"

@@ -1,0 +1,47 @@
+<%# Snippet listo para pegar en Arduino IDE.
+    Usa PubSubClient (lib/Knolleary/pubsubclient). Reemplazá WIFI_SSID/PASS. %>
+#include &lt;WiFi.h&gt;
+#include &lt;PubSubClient.h&gt;
+
+const char* WIFI_SSID  = "TU_WIFI";
+const char* WIFI_PASS  = "TU_PASSWORD";
+const char* MQTT_HOST  = "192.168.1.x";   // IP de tu Mikhael
+const int   MQTT_PORT  = 1883;
+const char* MQTT_USER  = "<%= mqtt_username %>";
+const char* MQTT_PASS  = "<%= mqtt_password %>";
+const char* CMD_TOPIC  = "<%= device.mqtt_command_topic %>";
+const char* STATE_TOPIC = "<%= device.mqtt_state_topic %>";
+
+WiFiClient wifi;
+PubSubClient mqtt(wifi);
+
+void onCommand(char* topic, byte* payload, unsigned int len) {
+  // TODO: parsear el JSON y actuar (ej: digitalWrite, servo.write, etc.)
+  Serial.print("Command: ");
+  Serial.write(payload, len);
+  Serial.println();
+}
+
+void connectMqtt() {
+  while (!mqtt.connected()) {
+    if (mqtt.connect("<%= device.device_id %>", MQTT_USER, MQTT_PASS)) {
+      mqtt.subscribe(CMD_TOPIC);
+    } else {
+      delay(2000);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  while (WiFi.status() != WL_CONNECTED) delay(500);
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setCallback(onCommand);
+  connectMqtt();
+}
+
+void loop() {
+  if (!mqtt.connected()) connectMqtt();
+  mqtt.loop();
+}

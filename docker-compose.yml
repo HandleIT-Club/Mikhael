@@ -1,4 +1,23 @@
 services:
+  # MQTT broker — pieza obligatoria de Mikhael (no opcional). Sin Mosquitto
+  # los devices ESP32 no reciben comandos. Levanta antes que web/worker.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./config/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-config:/mosquitto/config
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-h", "localhost", "-t", "$$SYS/#", "-C", "1", "-i", "healthcheck", "-W", "3", "-u", "mikhael", "-P", "${MQTT_PASSWORD:?MQTT_PASSWORD requerido en .env}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
   web:
     build: .
     image: mikhael
@@ -9,14 +28,19 @@ services:
     environment:
       RAILS_ENV: production
       PORT: 3000
+      MQTT_URL: "mqtt://mikhael:${MQTT_PASSWORD:?MQTT_PASSWORD requerido en .env}@mosquitto:1883"
     volumes:
       - mikhael-storage:/rails/storage
+      - mosquitto-config:/mosquitto/config
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/up"]
       interval: 10s
       timeout: 3s
       retries: 5
       start_period: 30s
+    depends_on:
+      mosquitto:
+        condition: service_healthy
     restart: unless-stopped
 
   worker:
@@ -25,12 +49,19 @@ services:
     env_file: .env
     environment:
       RAILS_ENV: production
+      MQTT_URL: "mqtt://mikhael:${MQTT_PASSWORD:?MQTT_PASSWORD requerido en .env}@mosquitto:1883"
     volumes:
       - mikhael-storage:/rails/storage
+      - mosquitto-config:/mosquitto/config
     depends_on:
       web:
+        condition: service_healthy
+      mosquitto:
         condition: service_healthy
     restart: unless-stopped
 
 volumes:
   mikhael-storage:
+  mosquitto-config:
+  mosquitto-data:
+  mosquitto-log:

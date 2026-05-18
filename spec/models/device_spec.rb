@@ -74,4 +74,44 @@ RSpec.describe Device, type: :model do
       expect(device.last_seen_at).to be_within(2.seconds).of(Time.current)
     end
   end
+
+  describe "credenciales MQTT per-device (auth nivel 2)" do
+    it "genera mqtt_username y mqtt_password_plain al crear" do
+      device = create(:device, device_id: "esp32_riego")
+      expect(device.mqtt_username).to be_present
+      expect(device.mqtt_username).to start_with("device_")
+      expect(device.mqtt_password_plain).to be_present
+      expect(device.mqtt_password_plain.length).to be >= 20
+      expect(device.mqtt_password_digest).to be_present
+    end
+
+    it "no expone el plain en la DB — solo el digest" do
+      device = create(:device)
+      reloaded = Device.find(device.id)
+      expect(reloaded.mqtt_password_plain).to be_nil # plain solo vive en memoria
+      expect(reloaded.mqtt_password_digest).to be_present
+    end
+
+    it "verifica password con authenticate_mqtt_password (has_secure_password)" do
+      device = create(:device)
+      plain  = device.mqtt_password_plain
+      expect(device.authenticate_mqtt_password(plain)).to be_truthy
+      expect(device.authenticate_mqtt_password("wrong")).to be(false)
+    end
+
+    it "regenerate_mqtt_password! rota la credencial y devuelve nuevo plain" do
+      device = create(:device)
+      old_digest = device.mqtt_password_digest
+      new_plain = device.regenerate_mqtt_password!
+      expect(new_plain).to be_present
+      expect(device.reload.mqtt_password_digest).not_to eq(old_digest)
+      expect(device.authenticate_mqtt_password(new_plain)).to be_truthy
+    end
+
+    it "tópicos MQTT son derivados de device_id" do
+      device = create(:device, device_id: "esp32_riego")
+      expect(device.mqtt_command_topic).to eq("mikhael/devices/esp32_riego/command")
+      expect(device.mqtt_state_topic).to eq("mikhael/devices/esp32_riego/state")
+    end
+  end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_05_18_011634) do
+ActiveRecord::Schema[8.1].define(version: 2026_05_18_013228) do
   create_table "conversations", force: :cascade do |t|
     t.datetime "context_cutoff_at"
     t.datetime "created_at", null: false
@@ -29,12 +29,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_05_18_011634) do
     t.datetime "created_at", null: false
     t.string "device_id", null: false
     t.datetime "last_seen_at"
+    t.string "mqtt_password_digest"
+    t.string "mqtt_username"
     t.string "name", null: false
     t.string "security_level", default: "normal", null: false
     t.text "system_prompt", default: "", null: false
     t.string "token", null: false
     t.datetime "updated_at", null: false
     t.index ["device_id"], name: "index_devices_on_device_id", unique: true
+    t.index ["mqtt_username"], name: "index_devices_on_mqtt_username", unique: true, where: "mqtt_username IS NOT NULL"
     t.index ["token"], name: "index_devices_on_token", unique: true
   end
 

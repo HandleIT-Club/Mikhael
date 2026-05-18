@@ -4,18 +4,17 @@
 class MqttPublisher
   TOPIC_PREFIX = "mikhael/devices".freeze
 
+  # NO hay short-circuit `return unless url`. MQTT_URL es obligatoria a nivel
+  # de boot (config/initializers/mqtt_check.rb valida en producción).
+  #
+  # No rescatamos excepciones acá: el caller (MqttPublishJob) decide qué hacer
+  # con fallos transitorios (retry_on MQTT::Exception, ECONNREFUSED, SocketError).
+  # Si la config falta o es inválida, la excepción burbujea y se ve en logs.
   def self.publish(device, payload)
-    url = ENV["MQTT_URL"].presence
-    return unless url
-
     topic = "#{TOPIC_PREFIX}/#{device.device_id}/command"
-
-    MQTT::Client.connect(url) do |client|
+    MQTT::Client.connect(ENV["MQTT_URL"].to_s) do |client|
       client.publish(topic, payload.to_json, retain: false, qos: 1)
     end
-
     Rails.logger.info("MQTT → #{topic}: #{payload.to_json}")
-  rescue MQTT::Exception, Errno::ECONNREFUSED, SocketError => e
-    Rails.logger.error("MQTT publish failed (#{topic}): #{e.message}")
   end
 end
