@@ -5,6 +5,16 @@ if ! gem list foreman -i --silent; then
   gem install foreman
 fi
 
+# Mosquitto necesita tmp/mosquitto/passwd + tmp/mosquitto/data/ — y el .env
+# necesita MQTT_PASSWORD. Si falta cualquiera, el servicio mqtt del Procfile
+# crashea y se cae todo el stack. tmp/ está gitignored así que después de un
+# clone fresh o de `rails tmp:clear` esto desaparece. Mejor verificarlo acá
+# que descubrirlo cuando foreman ya levantó todo y se cae solo.
+if [ ! -f tmp/mosquitto/passwd ] || [ ! -d tmp/mosquitto/data ] || ! grep -q '^MQTT_PASSWORD=' .env 2>/dev/null; then
+  echo "→ Falta config de Mosquitto (passwd/data o MQTT_PASSWORD en .env). Corriendo bin/setup..."
+  bin/setup --skip-server || exit 1
+fi
+
 # Default to port 3000 if not specified
 export PORT="${PORT:-3000}"
 
