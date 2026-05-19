@@ -67,6 +67,16 @@ module Ai
 
     OLLAMA_PROVIDER = "ollama".freeze
 
+    # Providers cuyos modelos soportan function calling nativo OpenAI-compatible
+    # (campo `tools` en el request). En 2026 todos los providers cloud que usa
+    # Mikhael cumplen — los modelos llama-3.x/llama-4-scout, qwen, gpt-oss, etc.
+    # exponen tool use vía OpenAI shape.
+    #
+    # Ollama vive aparte: el endpoint es OpenAI-compatible pero RubyLLM v1.15
+    # (el cliente que usamos) no expone `tools:`. Hasta que migremos Ollama a
+    # OpenAiCompatibleClient o el gem se actualice, asumimos que no soporta.
+    TOOLS_CAPABLE_PROVIDERS = %w[groq cerebras sambanova].freeze
+
     class << self
       # Hash { model_id => provider } incluyendo cloud habilitados + ollama
       # instalado. Memoizado por proceso con TTL para evitar round-trips
@@ -109,6 +119,15 @@ module Ai
       def enabled_provider?(provider)
         return false unless CLOUD_PROVIDERS.key?(provider)
         ENV[CLOUD_PROVIDERS[provider][:env]].to_s.strip.present?
+      end
+
+      # ¿Este model_id soporta function calling nativo (tools param)? Lo usa
+      # ProcessUserMessage para decidir si arma `tools:` para el request, o
+      # cae al path legacy (prompt + ToolCallParser) si el modelo no las
+      # entiende. Hoy todos los cloud lo soportan; solo Ollama queda fuera.
+      def supports_tools?(model_id)
+        provider = provider_for(model_id)
+        TOOLS_CAPABLE_PROVIDERS.include?(provider)
       end
 
       # Para tests/dev: rompe el memo sin esperar al TTL.

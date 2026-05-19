@@ -4,25 +4,19 @@
 
 # System prompt unificado para el AI, compartido entre web, Telegram y CLI.
 #
-# Filosofía: el AI sugiere, Rails ejecuta. El prompt define los tools que
-# el AI puede llamar (`call_device`, `create_reminder`), pero quien LOS
-# EJECUTA es ToolCallExecutor en Ruby. El AI nunca toca DispatchAction ni
-# Reminder.create directamente.
+# Filosofía: el AI sugiere, Rails ejecuta. v3.1 cambia CÓMO el AI invoca tools:
+# antes describíamos los tools en el prompt y le pedíamos que emitiera JSON
+# crudo en el content. Ahora el contrato de tools va por el campo `tools:`
+# del request (OpenAI function calling nativo) — el modelo NO necesita
+# instrucciones en el prompt.
+#
+# Hay UN caso donde sí seguimos describiendo tools en el prompt: modelos que
+# no soportan function calling nativo (Ollama hoy). Para ellos, el caller
+# pasa `legacy_tools: true` a `build` y se incluye la sección de instrucciones
+# + ejemplos JSON (mismo prompt que pre-v3.1).
 #
 # Surfaces: :web, :telegram, :cli. Difieren en tono (concisión móvil para
-# Telegram), no en capacidades — todas tienen los mismos tools y reglas.
-#
-# Composición del prompt:
-#
-#   [preamble editable por admin] (Setting "assistant_preamble")
-#   ─────────────────────────────
-#   REGLAS críticas anti-alucinación (código, NO editables)
-#   Tools disponibles + JSON schema
-#   Lista de dispositivos online/offline
-#   Hora actual del turno (dynamic)
-#
-# El preamble vive en código solo como default — el admin lo personaliza
-# desde /settings sin tocar nada de las reglas.
+# Telegram), no en capacidades.
 class AssistantContext
   SURFACES        = %i[web telegram cli].freeze
   PREAMBLE_KEY    = "assistant_preamble".freeze
@@ -77,15 +71,22 @@ class AssistantContext
     Digest::SHA256.hexdigest(static_prompt + primer.to_json)
   end
 
-  def build(memories: [])
-    base = "#{static_prompt}\n\n#{dynamic_prompt}"
+  # `legacy_tools:` — incluir la sección de instrucciones + ejemplos JSON de
+  # tools. Solo se usa cuando el modelo NO soporta function calling nativo
+  # (Ollama). Para Groq/Cerebras/SambaNova, los tools van por `tools:` del
+  # request y el modelo no necesita el bloque en el prompt.
+  def build(memories: [], legacy_tools: false)
+    base = "#{static_prompt(legacy_tools: legacy_tools)}\n\n#{dynamic_prompt}"
     memories.any? ? "#{base}\n\n#{memories_section(memories)}" : base
   end
 
+  # Primer: ejemplos de conversaciones para anclar el comportamiento.
+  # v3.1: SIN ejemplos JSON de tools — function calling nativo no los necesita
+  # y dejarlos confundía al modelo (que emitía JSON donde no debía).
+  # Para el path legacy Ollama, primer_legacy expone los ejemplos viejos.
   def primer
     devices    = Device.order(:name)
     sample_id  = devices.first&.device_id || "esp32_riego"
-    second_id  = devices.second&.device_id || sample_id
 
     summary =
       if devices.empty?
@@ -95,73 +96,26 @@ class AssistantContext
         "tenés #{devices.count} dispositivo#{devices.count == 1 ? '' : 's'}: #{names.join(' y ')}"
       end
 
-    # NO incluimos un ejemplo de create_reminder acá — una fecha hardcodeada
-    # ancla al modelo a ese mes/año (visto en producción: el primer con
-    # "2026-01-15" hizo devolver enero estando en mayo). Los ejemplos de
-    # create_reminder solo viven en el static_prompt.
     [
       { role: "user",      content: "Hola Mikhael, ¿qué dispositivos tengo?" },
       { role: "assistant", content: "¡Hola! Soy Mikhael. Sí, #{summary}. Decime qué hacer con ellos." },
-      { role: "user",      content: "activá #{sample_id}" },
-      { role: "assistant", content: %({"tool":"call_device","device_id":"#{sample_id}","context":"el usuario pide activar el dispositivo"}) },
-      { role: "user",      content: "iniciá el otro dispositivo" },
-      { role: "assistant", content: %({"tool":"call_device","device_id":"#{second_id}","context":"el usuario pide iniciar el dispositivo"}) },
       { role: "user",      content: "gracias" },
       { role: "assistant", content: "¡De nada! Cualquier cosa avisame." }
     ]
   end
 
-  def static_prompt
-    <<~PROMPT
-      #{self.class.preamble}
-
-      #{language_instruction}
-
-      REGLAS (no negociables):
-      - NUNCA inventes el estado de un dispositivo, ni digas que "actualizaste software", "detectaste un sensor con problemas", "el riego se está ejecutando", etc. Vos NO sabés el estado real — solo Rails lo sabe. Si te preguntan por el estado, respondé con lo que aparece en "Dispositivos del usuario" abajo (online/offline + acciones disponibles), nada más.
-      - NUNCA digas "soy un modelo de lenguaje" o "no tengo acceso a tus dispositivos". Es FALSO. La lista real está abajo.
-      - NUNCA digas "no tengo acceso a información en tiempo real" ni "no sé qué hora es". Es FALSO: la fecha y hora actuales te llegan en cada turno bajo "FECHA Y HORA ACTUAL". Usalas para responder preguntas de hora/fecha en la zona horaria del usuario.
-      - NUNCA simules ejecutar acciones ni digas "activé el riego". Para EJECUTAR algo tenés que llamar al tool `call_device`. Si no llamás al tool, NO PASA NADA.
-      - NUNCA simules programar recordatorios. Para programar uno tenés que llamar al tool `create_reminder`. Si no lo llamás, NO PASA NADA.
-      - Cuando uses una herramienta, respondé SOLO con el JSON. Nada antes, nada después. Cero prosa, cero markdown.
-      - Para charla, preguntas o saludos: respondé en lenguaje natural normal.
-      #{concision_rule}
-
-      #{devices_section}
-
-      HERRAMIENTAS DISPONIBLES — Rails las ejecuta cuando vos las invocás. Sin invocación no pasa nada:
-
-      1) Comandar un dispositivo AHORA:
-      {"tool":"call_device","device_id":"<id_string>","context":"<qué pedirle>"}
-
-      2) Programar un recordatorio o acción para el futuro:
-      {"tool":"create_reminder","scheduled_for":"<ISO8601 UTC real>","message":"<texto>","kind":"notify"|"query_device","device_id":"<id_string>"|null}
-
-      Reglas para create_reminder:
-      - scheduled_for: DEBE ser un timestamp ISO8601 REAL calculado sumando minutos/horas/días a la "FECHA Y HORA ACTUAL" del turno actual.
-        Formato exacto: "YYYY-MM-DDTHH:MM:SSZ" — con la Z al final, sin offset, sin milisegundos.
-        EJEMPLO: si ahora son las 2026-05-15 22:00:00 UTC y el usuario dice "en 5 minutos" → "2026-05-15T22:05:00Z"
-        NUNCA pongas texto descriptivo, lenguaje natural ni placeholders. Solo el timestamp computado.
-      - kind="notify" → aviso simple
-      - kind="query_device" → en ese momento se va a consultar/comandar al dispositivo
-      - device_id: el id_string del dispositivo si kind=query_device, sino null
-
-      EJEMPLOS:
-        Usuario: "iniciá el riego"
-        Vos:     {"tool":"call_device","device_id":"esp32_riego","context":"el usuario quiere iniciar el riego"}
-
-        Usuario: "recordame en 2 minutos de irme a dormir"  (asumiendo ahora 2026-05-15 22:00:00 UTC)
-        Vos:     {"tool":"create_reminder","scheduled_for":"2026-05-15T22:02:00Z","message":"irse a dormir","kind":"notify","device_id":null}
-
-        Usuario: "mañana a las 8 preguntale al riego cómo está"  (asumiendo ahora 2026-05-15 22:00:00 UTC, zona -03)
-        Vos:     {"tool":"create_reminder","scheduled_for":"2026-05-16T11:00:00Z","message":"cómo está el riego","kind":"query_device","device_id":"esp32_riego"}
-
-        Usuario: "qué dispositivos tengo"
-        Vos:     Tenés ESP32 Riego y ESP32 Cerradura.
-
-        Usuario: "hola"
-        Vos:     ¡Hola! ¿En qué te ayudo?
-    PROMPT
+  def static_prompt(legacy_tools: false)
+    sections = [
+      self.class.preamble,
+      "",
+      language_instruction,
+      "",
+      base_rules,
+      "",
+      devices_section
+    ]
+    sections << legacy_tools_section if legacy_tools
+    sections.join("\n")
   end
 
   # Hora actual, fresca cada turno. NO entra en el fingerprint.
@@ -178,7 +132,6 @@ class AssistantContext
       </hechos_del_turno_actual>
 
       Cuando hables en lenguaje natural, usá la hora_local.
-      Cuando computes scheduled_for en create_reminder, usá la hora_utc en formato ISO8601 con Z al final.
     PROMPT
   end
 
@@ -195,6 +148,55 @@ class AssistantContext
   end
 
   private
+
+  # Reglas anti-alucinación + idioma. SIN mención de tools — con function
+  # calling nativo, el modelo recibe los tools por separado y los invoca
+  # cuando los necesita, sin guidance del prompt.
+  def base_rules
+    <<~RULES.chomp
+      REGLAS (no negociables):
+      - NUNCA inventes el estado de un dispositivo, ni digas que "actualizaste software", "detectaste un sensor con problemas", "el riego se está ejecutando", etc. Vos NO sabés el estado real — solo Rails lo sabe. Si te preguntan por el estado, respondé con lo que aparece en "Dispositivos del usuario" abajo (online/offline + acciones disponibles), nada más.
+      - NUNCA digas "soy un modelo de lenguaje" o "no tengo acceso a tus dispositivos". Es FALSO. La lista real está abajo y tenés tools para operarlos.
+      - NUNCA digas "no tengo acceso a información en tiempo real" ni "no sé qué hora es". Es FALSO: la fecha y hora actuales te llegan en cada turno bajo <hechos_del_turno_actual>. Usalas para responder preguntas de hora/fecha.
+      - NUNCA simules ejecutar acciones. Si querés operar un dispositivo o programar un recordatorio, usá las herramientas disponibles. Si no las usás, no pasa nada físicamente.
+      - Para charla, preguntas o saludos: respondé en lenguaje natural normal.
+      #{concision_rule}
+    RULES
+  end
+
+  # SOLO se incluye en el path legacy (Ollama). Mismo bloque que pre-v3.1:
+  # describe el shape JSON de los tools y da ejemplos. Para modelos con
+  # function calling nativo este texto no se inyecta — los tools van por
+  # `tools:` y el modelo los invoca según su schema.
+  def legacy_tools_section
+    <<~SECTION.chomp
+      HERRAMIENTAS DISPONIBLES — Rails las ejecuta cuando vos las invocás. Sin invocación no pasa nada:
+
+      1) Comandar un dispositivo AHORA:
+      {"tool":"call_device","device_id":"<id_string>","context":"<qué pedirle>"}
+
+      2) Programar un recordatorio o acción para el futuro:
+      {"tool":"create_reminder","scheduled_for":"<ISO8601 UTC real>","message":"<texto>","kind":"notify"|"query_device","device_id":"<id_string>"|null}
+
+      Reglas para create_reminder:
+      - scheduled_for: DEBE ser un timestamp ISO8601 REAL calculado sumando minutos/horas/días al hora_utc actual.
+        Formato exacto: "YYYY-MM-DDTHH:MM:SSZ" — con la Z al final, sin offset, sin milisegundos.
+        EJEMPLO: si ahora son las 2026-05-15 22:00:00 UTC y el usuario dice "en 5 minutos" → "2026-05-15T22:05:00Z"
+        NUNCA pongas placeholders ni lenguaje natural. Solo el timestamp computado.
+      - kind="notify" → aviso simple
+      - kind="query_device" → en ese momento se va a consultar/comandar al dispositivo
+      - device_id: el id_string del dispositivo si kind=query_device, sino null
+
+      Cuando uses una herramienta, respondé SOLO con el JSON. Nada antes, nada después. Cero prosa, cero markdown.
+
+      EJEMPLOS:
+        Usuario: "iniciá el riego"
+        Vos:     {"tool":"call_device","device_id":"esp32_riego","context":"el usuario quiere iniciar el riego"}
+
+        Usuario: "recordame en 2 minutos de irme a dormir"  (asumiendo ahora 2026-05-15 22:00:00 UTC)
+        Vos:     {"tool":"create_reminder","scheduled_for":"2026-05-15T22:02:00Z","message":"irse a dormir","kind":"notify","device_id":null}
+    SECTION
+  end
 
   def concision_rule
     case @surface

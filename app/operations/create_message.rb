@@ -7,11 +7,16 @@ class CreateMessage
   # on_chunk: Proc/lambda opcional — si se pasa, se usa streaming y se llama con cada delta (String).
   #   Nota: NO usar &block porque dry-monads Do inyecta su propio proc interno como bloque de call.
   # user_message: si ya fue guardado externamente (streaming web), se omite persist_user_message.
-  def call(conversation:, content:, system_prompt: nil, primer: nil, user_message: nil, on_chunk: nil)
+  # tools: array OpenAI-compatible. Si presente, el AI puede emitir tool_calls
+  #   en su respuesta (v3.1 function calling nativo). Si nil/empty, comportamiento
+  #   clásico (solo texto).
+  # persist_assistant: si false, no persiste el assistant message (lo hace el caller,
+  #   típicamente porque va a inspeccionar tool_calls antes de decidir el role/content).
+  def call(conversation:, content:, system_prompt: nil, primer: nil, user_message: nil, on_chunk: nil, tools: nil, persist_assistant: true)
     yield validate(conversation.id, content)
     yield persist_user_message(conversation, content) unless user_message
-    ai_response = yield dispatch(conversation, system_prompt, primer, on_chunk)
-    yield persist_assistant_message(conversation, ai_response)
+    ai_response = yield dispatch(conversation, system_prompt, primer, on_chunk, tools)
+    yield persist_assistant_message(conversation, ai_response) if persist_assistant
 
     Success(ai_response)
   end
@@ -31,16 +36,21 @@ class CreateMessage
 
   # on_chunk: Proc o nil. Si es Proc, se usa streaming; si es nil, request/response normal.
   # En caso de fallo durante streaming, reintenta sin streaming con el siguiente provider.
-  def dispatch(conversation, system_prompt_override = nil, primer = nil, on_chunk = nil)
+  # tools: array OpenAI-compatible o nil. Se pasa solo si el modelo actual soporta tools.
+  def dispatch(conversation, system_prompt_override = nil, primer = nil, on_chunk = nil, tools = nil)
     messages         = build_messages(conversation, system_prompt_override, primer)
     current_on_chunk = on_chunk
 
     loop do
       client = Ai::Dispatcher.for(conversation.provider)
+      # Si el modelo actual no soporta tools, no las mandamos al wire — algunos
+      # providers fallan duro si reciben `tools:` con un modelo que no lo soporta.
+      tools_for_model = Ai::ModelRegistry.supports_tools?(conversation.model_id) ? tools : nil
+
       result = if current_on_chunk
-        client.stream(messages: messages, model: conversation.model_id, &current_on_chunk)
+        client.stream(messages: messages, model: conversation.model_id, tools: tools_for_model, &current_on_chunk)
       else
-        client.chat(messages: messages, model: conversation.model_id)
+        client.chat(messages: messages, model: conversation.model_id, tools: tools_for_model)
       end
 
       return result unless result.failure? && SKIPPABLE_FAILURES.include?(result.failure)
@@ -71,7 +81,9 @@ class CreateMessage
     system_prompt = { role: "system", content: prompt }
     messages      = conversation.context_messages
     messages      = messages.last(HISTORY_LIMIT_WITH_OVERRIDE) if system_prompt_override
-    chat_history  = messages.map { |m| { role: m.role, content: m.content } }
+    # v3.1: usamos to_ai_payload para que role "tool" lleve tool_call_id y
+    # role "assistant" con tool_calls los exponga al modelo (multi-turn).
+    chat_history  = messages.map(&:to_ai_payload)
     [ system_prompt ] + Array(primer) + chat_history
   end
 

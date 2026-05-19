@@ -65,7 +65,8 @@ RSpec.describe CreateMessage do
 
     context "con on_chunk (streaming)" do
       before do
-        allow(mock_client).to receive(:stream) do |messages:, model:, &block|
+        # v3.1: el cliente acepta `tools:` (puede venir nil si no aplica).
+        allow(mock_client).to receive(:stream) do |messages:, model:, tools: nil, &block|
           block.call("Hola ")
           block.call("mundo")
           Dry::Monads::Success(ai_response)

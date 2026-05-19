@@ -10,7 +10,10 @@ class ConversationsController < ApplicationController
   end
 
   def show
-    @messages = @conversation.chat_messages
+    # displayable_messages oculta los internos del multi-turn function calling
+    # (role=tool y assistants con tool_calls + content vacío). El reply final
+    # del AI sí aparece.
+    @messages = @conversation.displayable_messages
     @message  = Message.new
   end
 

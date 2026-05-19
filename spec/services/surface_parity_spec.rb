@@ -109,24 +109,48 @@ RSpec.describe "Paridad de comportamiento entre surfaces" do
     end
   end
 
-  describe "ToolCallExecutor (create_reminder vía tool JSON del AI)" do
-    # Caso: el user_message NO matchea REMINDER_INTENT_RE (sin "recordame"
-    # ni variantes), por lo que el preempt NO dispara y el AI sí se llama.
-    # El AI emite el tool JSON y ToolCallExecutor lo ejecuta normalmente.
+  describe "function calling nativo (create_reminder vía tool_calls del AI)" do
+    # v3.1: el user_message NO matchea REMINDER_INTENT_RE (sin "recordame"),
+    # por lo que el preempt NO dispara y el AI sí se llama. El AI emite el
+    # tool en tool_calls (campo separado del content). Tools::Executor lo
+    # ejecuta. Segundo turno: AI ve la observation y responde texto natural.
     let(:future_iso) { 5.minutes.from_now.utc.iso8601 }
-    let(:tool_json)  { %({"tool":"create_reminder","scheduled_for":"#{future_iso}","message":"sacar basura","kind":"notify","device_id":null}) }
-    let(:ai_response) { AiResponse.new(content: tool_json, model: "m", provider: "groq") }
+    let(:tool_call_response) {
+      AiResponse.new(
+        content:    "",
+        model:      "llama-3.3-70b-versatile",
+        provider:   "groq",
+        tool_calls: [
+          { "id" => "call_1", "type" => "function",
+            "function" => { "name" => "create_reminder",
+                            "arguments" => { scheduled_for: future_iso, message: "sacar basura", kind: "notify" }.to_json } }
+        ],
+        finish_reason: "tool_calls"
+      )
+    }
+    let(:final_response) { AiResponse.new(content: "Listo, te recuerdo.", model: "llama-3.3-70b-versatile", provider: "groq") }
+
+    before do
+      # En multi-turn, el primer stream() emite tool_calls, el segundo el reply final.
+      responses = [ Dry::Monads::Success(tool_call_response), Dry::Monads::Success(final_response) ]
+      allow(mock_client).to receive(:stream) { responses.shift }
+      allow(mock_client).to receive(:chat) { responses.shift }
+    end
 
     %i[web telegram cli].each do |surface|
-      it "en #{surface}: el AI emite create_reminder y el Reminder se crea (no solo texto)" do
+      it "en #{surface}: el AI emite create_reminder vía tool_calls y Tools::Executor crea el Reminder" do
         expect {
           # "agendá" no matchea REMINDER_INTENT_RE → AI sí se llama
           run_for(surface, "agendá esto: sacar basura en 5 min")
-        }.to change(Reminder, :count).by(1)
+        }.to change(Reminder, :count).by(1).and change(ToolCallLog, :count).by(1)
 
         last = Reminder.last
         expect(last.message).to eq("sacar basura")
         expect(last.user_id).to eq(user.id)
+
+        log = ToolCallLog.last
+        expect(log.tool_name).to eq("create_reminder")
+        expect(log.error).to be_nil
       end
     end
   end

@@ -12,7 +12,13 @@ module Ai
       @unavailable_failure = unavailable_failure
     end
 
-    def chat(messages:, model:)
+    # `tools:` se acepta por compatibilidad de signature con OpenAiCompatibleClient
+    # pero se ignora silently — RubyLLM v1.15 no expone tools al modelo. Se loggea
+    # `info` para que en producción veamos que el path Ollama está perdiendo tool
+    # use; cuando se haga upgrade del gem (o se mueva Ollama a OpenAi-compatible),
+    # se elimina el warning.
+    def chat(messages:, model:, tools: nil)
+      log_tools_ignored(:chat, model) if tools.is_a?(Array) && tools.any?
       build_response(build_llm_chat(messages, model).complete.content, model, @our_provider)
     rescue Errno::ECONNREFUSED => e
       log_failure(:chat, model, :unreachable, e)
@@ -28,7 +34,8 @@ module Ai
       Failure(:ai_error)
     end
 
-    def stream(messages:, model:, &block)
+    def stream(messages:, model:, tools: nil, &block)
+      log_tools_ignored(:stream, model) if tools.is_a?(Array) && tools.any?
       response = build_llm_chat(messages, model).complete do |chunk|
         delta = chunk.content.to_s
         block.call(delta) if delta.present? && block
@@ -59,6 +66,13 @@ module Ai
       Rails.logger.warn(
         "#{self.class}(#{@our_provider})##{method} model=#{model} reason=#{reason} " \
         "error=#{error.class}: #{error.message}"
+      )
+    end
+
+    def log_tools_ignored(method, model)
+      Rails.logger.info(
+        "#{self.class}(#{@our_provider})##{method} model=#{model} tools_ignored=true " \
+        "(RubyLLM no expone tools; modelo no las verá)"
       )
     end
 

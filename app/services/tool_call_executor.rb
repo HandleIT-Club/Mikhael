@@ -2,20 +2,24 @@
 # Copyright (C) 2026 Nicolás S. Navarro
 # Licensed under AGPL-3.0 — https://www.gnu.org/licenses/agpl-3.0.html
 
-# Toma una respuesta del AI, intenta parsearla como tool call, y si lo es
-# ejecuta la acción real en Rails. Si no es tool call, devuelve nil y el
-# caller usa la respuesta original del AI.
+# DEPRECADO en v3.1 — reemplazado por Tools::Executor + Tools::Registry.
 #
-# Centraliza la lógica que antes estaba duplicada/ausente:
-#   - Telegram tenía call_device y create_reminder en TelegramMessageHandler
-#   - Web no tenía nada — el AI alucinaba "activé el riego" sin ejecutar nada
+# Este service sigue vivo SOLO para modelos que no soportan function calling
+# nativo (Ollama hoy). ProcessUserMessage#run_legacy_ai_turn lo invoca cuando
+# Ai::ModelRegistry.supports_tools?(model) devuelve false. El path:
 #
-# Filosofía: el AI sugiere, Rails ejecuta. Este service es el "ejecuta".
+#   AI emite JSON crudo en content
+#     → ToolCallParser balance-tracking extrae el primer objeto válido
+#     → ToolCallExecutor enruta a execute_call_device / execute_create_reminder
+#     → fallback regex REMINDER_INTENT_RE si el AI emitió texto en vez de JSON
 #
-# Si el AI no llama al tool pero el usuario claramente pidió un recordatorio
-# (regex), creamos el Reminder igual (fallback determinístico). Cubre el caso
-# en producción donde el modelo se "rinde" tras varios fallos y responde
-# chat text inventado.
+# Para modelos con tool use nativo (Groq/Cerebras/SambaNova), todo este código
+# está MUERTO. Se mantiene hasta que ruby_llm gem exponga `tools:` o migremos
+# Ollama a OpenAiCompatibleClient — entonces podemos borrarlo.
+#
+# La lógica de preempt (#preempt_from_intent) ya se migró a Tools::Preempt
+# y no se llama desde ProcessUserMessage. Queda acá solo por compat de specs
+# que la usan directo.
 class ToolCallExecutor
   include Dry::Monads[:result]
 
@@ -68,7 +72,10 @@ class ToolCallExecutor
   # Devuelve un Result o nil.
   # nil = "esta respuesta no es un tool call ni intent de recordatorio";
   # el caller muestra la respuesta original del AI.
+  # v3.1: solo se llama desde el path legacy (Ollama). Loggeamos para tener
+  # visibilidad de cuán usado está y poder borrarlo cuando sea seguro.
   def call(ai_response_content)
+    Rails.logger.info("ToolCallExecutor legacy path en uso (modelo sin function calling nativo)")
     tool = ToolCallParser.parse(ai_response_content.to_s)
 
     if tool && tool["tool"] == "create_reminder"

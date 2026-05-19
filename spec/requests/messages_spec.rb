@@ -68,35 +68,53 @@ RSpec.describe "Web MessagesController", type: :request do
     end
   end
 
-  describe "tool call execution" do
+  describe "tool call execution (v3.1: function calling nativo)" do
     context "call_device" do
-      let(:device)     { create(:device, device_id: "esp32_riego", name: "Riego") }
-      let(:ai_content) { %({"tool":"call_device","device_id":"esp32_riego","context":"abrir riego"}) }
-      let(:dispatch_response) do
+      let(:device) { create(:device, device_id: "esp32_riego", name: "Riego", actions: %w[open_valve close_valve]) }
+
+      # v3.1: el AI emite tool_calls en su propio campo, no en content.
+      # Primer turno: AI llama call_device con action explícita.
+      # Segundo turno: AI ve la observation y responde texto natural.
+      let(:tool_call_response) {
         AiResponse.new(
-          content:  '{"action":"open_valve","value":30,"reason":"el usuario lo pidió"}',
-          model:    "llama-3.3-70b-versatile",
-          provider: "groq"
+          content:    "",
+          model:      "llama-3.3-70b-versatile",
+          provider:   "groq",
+          tool_calls: [
+            { "id" => "call_1", "type" => "function",
+              "function" => { "name" => "call_device",
+                              "arguments" => { device_id: "esp32_riego", action: "open_valve", value: 30 }.to_json } }
+          ],
+          finish_reason: "tool_calls"
         )
-      end
+      }
+      let(:final_response) {
+        AiResponse.new(content: "Listo, abrí el riego 30 segundos.", model: "llama-3.3-70b-versatile", provider: "groq")
+      }
 
       before do
         device
         allow(MqttPublisher).to receive(:publish)
-        # En web el chat principal va por #stream (con on_chunk) y devuelve el
-        # tool call. DispatchAction usa #chat (no streaming) y devuelve el JSON
-        # estructurado de la acción.
-        allow(mock_client).to receive(:stream).and_return(Dry::Monads::Success(ai_response))
-        allow(mock_client).to receive(:chat).and_return(Dry::Monads::Success(dispatch_response))
+        # Multi-turn loop: primer stream() devuelve tool_calls, segundo el reply final.
+        stream_responses = [ Dry::Monads::Success(tool_call_response), Dry::Monads::Success(final_response) ]
+        allow(mock_client).to receive(:stream) { stream_responses.shift }
       end
 
-      it "ejecuta DispatchAction y publica al MQTT (no muestra JSON crudo)" do
+      it "ejecuta call_device tool y publica al MQTT (no muestra JSON crudo)" do
         perform_enqueued_jobs { post_message("abrí el riego") }
         expect(MqttPublisher).to have_received(:publish).with(device, hash_including(action: "open_valve"))
-        # El assistant message persistido debe ser el resultado de la acción, no el JSON crudo
-        last = conversation.messages.where(role: "assistant").last
-        expect(last.content).to include("Riego").and include("open_valve")
-        expect(last.content).not_to include('"tool":"call_device"')
+        # El assistant message DISPLAYABLE es el reply final, no la observation
+        last_displayable = conversation.displayable_messages.where(role: "assistant").last
+        expect(last_displayable.content).to include("abrí el riego")
+        expect(last_displayable.content).not_to include('"tool":"call_device"')
+      end
+
+      it "queda registrado en ToolCallLog (audit append-only)" do
+        expect { perform_enqueued_jobs { post_message("abrí el riego") } }.to change(ToolCallLog, :count).by(1)
+        log = ToolCallLog.last
+        expect(log.tool_name).to eq("call_device")
+        expect(log.args).to include("device_id" => "esp32_riego", "action" => "open_valve")
+        expect(log.error).to be_nil
       end
     end
 
