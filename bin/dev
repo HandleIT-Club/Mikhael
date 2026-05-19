@@ -28,8 +28,10 @@ if [ -f "$PID_FILE" ]; then
   fi
 fi
 
-# Default to port 3000 if not specified
-export PORT="${PORT:-3000}"
+# Default a 7777 (mismo puerto que docker-compose para que MIKHAEL_URL y los
+# device tokens hablen al mismo lugar sin reconfigurar). Sobreescribible con
+# `PORT=3000 bin/dev` o exportando PORT en tu shell.
+export PORT="${PORT:-7777}"
 
 # Let the debug gem allow remote connections,
 # but avoid loading until `debugger` is called

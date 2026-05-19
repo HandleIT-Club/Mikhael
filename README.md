@@ -126,7 +126,6 @@ git clone https://github.com/tu-usuario/mikhael.git
 cd mikhael
 bundle install
 cp .env.example .env                              # mínimo: GROQ_API_KEY
-# Ojo: cambiá MIKHAEL_URL a http://localhost:3000 (default de bin/dev)
 bin/rails db:prepare                              # crea las 4 DBs (primary + queue + cache + cable)
 bin/rails users:create EMAIL=tu@mail.com PASSWORD=algo_de_12_chars_min
 #                                       ⤴ imprime tu API token — guardalo
@@ -138,7 +137,7 @@ bin/dev                                           # web + tailwind + jobs
 > sin tocar tu primary. Las tablas de SolidQueue/Cache/Cable viven ahora en
 > archivos separados (mismo pattern que producción).
 
-Abrí <http://localhost:3000>. Logueate. Listo.
+Abrí <http://localhost:7777>. Logueate. Listo.
 
 Si querés el CLI: pegá el API token impreso al `.env` como `MIKHAEL_API_TOKEN`
 y corré `bin/mikhael`.
@@ -166,7 +165,7 @@ y corré `bin/mikhael`.
 
 ## Las superficies
 
-### 🌐 Web — `http://localhost:3000`
+### 🌐 Web — `http://localhost:7777`
 
 - **Chat** con sidebar de conversaciones, model selector, streaming en vivo
 - **`/devices`** — CRUD de microcontroladores, panel de comando directo, tokens
@@ -226,7 +225,7 @@ Solo lo mínimo es obligatorio. El resto es opt-in.
 ```env
 # ─── Mínimo ─────────────────────────────────────────────────────
 GROQ_API_KEY=tu_key                # gratis en https://console.groq.com
-MIKHAEL_URL=http://localhost:3000  # para el CLI
+MIKHAEL_URL=http://localhost:7777  # para el CLI (default si está vacío)
 
 # ─── API token del CLI (se imprime al crear el user) ────────────
 MIKHAEL_API_TOKEN=...

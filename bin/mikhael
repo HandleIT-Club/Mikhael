@@ -42,7 +42,7 @@ if File.exist?(env_file)
   end
 end
 
-RAILS_URL = ENV.fetch("MIKHAEL_URL", "http://localhost:3000")
+RAILS_URL = ENV.fetch("MIKHAEL_URL", "http://localhost:7777")
 ENV_FILE  = File.join(RAILS_PROJECT, ".env")
 
 # Si MIKHAEL_API_TOKEN está vacío y la DB está vacía (primer arranque), el
