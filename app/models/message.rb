@@ -15,7 +15,12 @@ class Message < ApplicationRecord
   #   - role "assistant" con tool_calls: el AI emitió solo tool_calls sin texto.
   # Para todos los demás casos (user, system, assistant con reply final),
   # content sigue siendo obligatorio.
-  validates :content, presence: true, unless: -> { role == "tool" || tool_calls.present? }
+  #
+  # Usamos `self[:tool_calls]` (acceso directo al attribute hash) en vez de
+  # `tool_calls` (accessor) para que el validador no falle con NameError si
+  # el schema cache de AR todavía no incluye la columna nueva (típicamente
+  # en dev cuando el server está corriendo desde antes de la migración).
+  validates :content, presence: true, unless: -> { role == "tool" || self[:tool_calls].present? }
 
   # tool_calls (assistant) es un JSON serializado del array OpenAI; tool_call_id
   # (tool) matchea con uno de esos calls. La aplicación serializa al persistir
