@@ -70,6 +70,13 @@ def ensure_mosquitto_admin_credential!
     ACL
     puts "✓ Mosquitto ACL creado en #{acl_file}."
   end
+
+  # Mosquitto 2.x avisa con "world readable permissions" si los archivos
+  # de credenciales tienen perms más permisivos que 0600. La versión 3 va
+  # a rechazarlos directamente. Le bajamos los perms acá — idempotente,
+  # se aplica también a archivos pre-existentes.
+  File.chmod(0o600, passwd_file) if File.exist?(passwd_file)
+  File.chmod(0o600, acl_file)    if File.exist?(acl_file)
 end
 
 FileUtils.chdir APP_ROOT do

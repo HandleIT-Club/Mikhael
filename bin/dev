@@ -15,6 +15,19 @@ if [ ! -f tmp/mosquitto/passwd ] || [ ! -d tmp/mosquitto/data ] || ! grep -q '^M
   bin/setup --skip-server || exit 1
 fi
 
+# Limpieza de PID stale: si un bin/dev anterior crasheó sin SIGTERM (ej.
+# kill -9, segfault, máquina apagada), tmp/pids/server.pid queda con un
+# PID inexistente y Puma se rehúsa a arrancar ("A server is already
+# running"). Verificamos si el PID está vivo; si no, borramos el lock.
+PID_FILE="tmp/pids/server.pid"
+if [ -f "$PID_FILE" ]; then
+  STALE_PID=$(cat "$PID_FILE" 2>/dev/null)
+  if [ -n "$STALE_PID" ] && ! kill -0 "$STALE_PID" 2>/dev/null; then
+    echo "→ PID stale en $PID_FILE (pid $STALE_PID no existe). Limpiando."
+    rm -f "$PID_FILE"
+  fi
+fi
+
 # Default to port 3000 if not specified
 export PORT="${PORT:-3000}"
 
