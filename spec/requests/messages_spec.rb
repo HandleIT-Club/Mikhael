@@ -70,7 +70,8 @@ RSpec.describe "Web MessagesController", type: :request do
 
   describe "tool call execution (v3.1: function calling nativo)" do
     context "call_device" do
-      let(:device) { create(:device, device_id: "esp32_riego", name: "Riego", actions: %w[open_valve close_valve]) }
+      # last_seen_at reciente: el handler no encola si está offline.
+      let(:device) { create(:device, device_id: "esp32_riego", name: "Riego", actions: %w[open_valve close_valve], last_seen_at: 30.seconds.ago) }
 
       # v3.1: el AI emite tool_calls en su propio campo, no en content.
       # Primer turno: AI llama call_device con action explícita.

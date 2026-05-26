@@ -178,7 +178,8 @@ RSpec.describe ProcessUserMessage do
   end
 
   describe "v3.1: multi-turn loop con function calling nativo" do
-    let!(:device) { create(:device, device_id: "esp32_riego", name: "Riego", actions: %w[open_valve query_state]) }
+    # last_seen_at reciente para que CallDeviceHandler no corte por offline.
+    let!(:device) { create(:device, device_id: "esp32_riego", name: "Riego", actions: %w[open_valve query_state], last_seen_at: 30.seconds.ago) }
 
     let(:list_devices_tool_call) {
       AiResponse.new(
