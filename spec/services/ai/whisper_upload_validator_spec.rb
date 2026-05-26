@@ -50,6 +50,26 @@ RSpec.describe Ai::WhisperUploadValidator do
         expect(described_class.validate_uploaded_file(file).ok?).to be(true), "esperaba aceptar #{mime}"
       end
     end
+
+    # Browsers reportan MIME con sufijo de codec — antes los rechazábamos por
+    # exact match contra la allowlist y el botón de voz no funcionaba.
+    it "acepta MIME con sufijo de codec (Chrome/Firefox/Safari)" do
+      mime_with_codec = [
+        "audio/webm;codecs=opus",        # Chrome
+        "audio/ogg;codecs=opus",         # Firefox
+        "audio/mp4;codecs=mp4a.40.2",    # Safari
+        "audio/webm; codecs=opus"        # con espacio
+      ]
+      mime_with_codec.each do |mime|
+        file = instance_double(ActionDispatch::Http::UploadedFile, size: 1_000, content_type: mime)
+        expect(described_class.validate_uploaded_file(file).ok?).to be(true), "esperaba aceptar #{mime}"
+      end
+    end
+
+    it "es case-insensitive con el MIME (algunos browsers usan 'Audio/WEBM')" do
+      file = instance_double(ActionDispatch::Http::UploadedFile, size: 1_000, content_type: "Audio/WEBM;Codecs=OPUS")
+      expect(described_class.validate_uploaded_file(file).ok?).to be(true)
+    end
   end
 
   describe ".validate_telegram_voice" do

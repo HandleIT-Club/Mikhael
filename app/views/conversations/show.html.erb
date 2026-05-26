@@ -75,7 +75,10 @@
                 action: "keydown->message-form#submitOnEnter"
               } %>
 
-        <div class="flex flex-col items-center gap-1"
+        <%# Wrapper relative para que el status flote por debajo (absolute) sin
+            empujar el botón hacia arriba — así el ícono queda alineado a la
+            altura del textarea y el botón Enviar (items-end del form). %>
+        <div class="relative"
              data-controller="voice-recorder"
              data-voice-recorder-url-value="<%= transcribe_conversation_messages_path(@conversation) %>"
              data-voice-recorder-form-selector-value="#message-form-<%= @conversation.id %>">
@@ -87,7 +90,7 @@
             <span data-voice-recorder-target="icon">🎙</span>
           </button>
           <span data-voice-recorder-target="status"
-                class="text-xs text-zinc-500 text-center max-w-20 leading-tight min-h-4"></span>
+                class="absolute top-full left-1/2 -translate-x-1/2 mt-1 text-xs text-zinc-500 text-center whitespace-nowrap pointer-events-none"></span>
         </div>
 
         <%= f.submit "Enviar",

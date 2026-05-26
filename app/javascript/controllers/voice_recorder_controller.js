@@ -95,8 +95,12 @@ export default class extends Controller {
         rate_limited: "Whisper alcanzó el límite diario. Intentá mañana o escribilo.",
         unavailable:  "Whisper no está disponible (falta GROQ_API_KEY).",
         no_audio:     "No se recibió audio.",
+        bad_mime:     "Formato de audio no soportado por tu navegador.",
+        too_large:    "El audio es muy grande (máx 25 MB).",
+        too_long:     "El audio es muy largo (máx 5 minutos).",
+        empty:        "El audio quedó vacío. Probá grabar de nuevo.",
       }
-      this.#showError(messages[data.error] || "No pude transcribir el audio.")
+      this.#showError(messages[data.error] || `No pude transcribir el audio (${data.error || response.status}).`)
       return
     }
 

@@ -42,8 +42,7 @@ module Ai
     def self.validate_uploaded_file(file)
       return self.fail(:empty) if file.nil? || (file.respond_to?(:size) && file.size.zero?)
       return self.fail(:too_large) if file.size > MAX_BYTES
-      mime = file.content_type.to_s.downcase
-      return self.fail(:bad_mime) unless ALLOWED_MIME_TYPES.include?(mime)
+      return self.fail(:bad_mime) unless mime_allowed?(file.content_type)
       ok
     end
 
@@ -55,9 +54,18 @@ module Ai
       return self.fail(:too_long) if duration > MAX_DURATION_SECONDS
       size = voice["file_size"].to_i
       return self.fail(:too_large) if size.positive? && size > MAX_BYTES
-      mime = voice["mime_type"].to_s.downcase
-      return self.fail(:bad_mime) if mime.present? && !ALLOWED_MIME_TYPES.include?(mime)
+      mime = voice["mime_type"].to_s
+      return self.fail(:bad_mime) if mime.present? && !mime_allowed?(mime)
       ok
+    end
+
+    # Browsers reportan mime con sufijos de codec ("audio/webm;codecs=opus" en
+    # Chrome/Firefox, "audio/mp4;codecs=mp4a" en Safari). Stripeamos el `;...`
+    # antes de comparar contra la allowlist, sino rechazamos audio válido.
+    def self.mime_allowed?(content_type)
+      return false if content_type.blank?
+      base = content_type.to_s.downcase.split(";").first.strip
+      ALLOWED_MIME_TYPES.include?(base)
     end
   end
 end
