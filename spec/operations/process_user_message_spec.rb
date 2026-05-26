@@ -50,6 +50,20 @@ RSpec.describe ProcessUserMessage do
       operation.call("qué hora es")
       expect(mock_client).not_to have_received(:stream)
     end
+
+    # Regresión: antes el message persistido contenía el `assistant_persist`
+    # (summary interno tipo "El usuario consultó por sus dispositivos. Hay 1:
+    # X") en vez del `reply` formateado con emojis y markdown. El user veía
+    # esa versión interna en lugar del bloque bonito.
+    it "persiste el reply formateado (con emojis), no el summary interno" do
+      create(:device, device_id: "esp32_riego", name: "Riego")
+      operation.call("cómo están los dispositivos")
+
+      last = conversation.messages.where(role: "assistant").last
+      expect(last.content).to include("📡")
+      expect(last.content).to include("Riego")
+      expect(last.content).not_to match(/El usuario consultó por/i)
+    end
   end
 
   describe "chat normal con AI" do

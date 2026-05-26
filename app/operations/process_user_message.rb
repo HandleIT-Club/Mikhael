@@ -84,10 +84,21 @@ class ProcessUserMessage
 
   # Para slash commands, intent router y preempt. Persiste un assistant
   # message y lo muestra inmediato. No pasa por el AI ni streaming.
+  #
+  # Antes acá usábamos `persist || reply_text` con la idea de que el AI
+  # viera un summary corto en el contexto futuro en vez del bloque
+  # formateado. Pero la consecuencia era que el USER veía esa versión
+  # interna ("El usuario consultó por sus dispositivos. Hay 1: ...") en
+  # lugar del reply bonito ("📡 *Estado de dispositivos:*..."). Mal
+  # tradeoff. Ahora persistimos siempre el reply formateado — el AI
+  # entiende markdown y los tokens extra son irrelevantes a esta escala.
+  #
   # `kind:` permite distinguir el origen en el Outcome (:deterministic vs
   # :preempt) — útil para tests y métricas.
+  # `persist:` queda como parámetro ignorado por compat con callers viejos.
   def reply_with_text(reply_text, persist: nil, kind: :deterministic)
-    assistant_msg = @conversation.messages.create!(role: "assistant", content: persist || reply_text)
+    _ = persist  # vestigial, ver doc arriba
+    assistant_msg = @conversation.messages.create!(role: "assistant", content: reply_text)
     @broadcaster.append_message(assistant_msg)
     maybe_update_title
     Outcome.new(kind: kind, assistant_message: assistant_msg)
